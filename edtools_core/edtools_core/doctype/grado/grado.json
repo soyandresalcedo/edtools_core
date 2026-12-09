@@ -127,7 +127,7 @@
    "label": "Asignar número de diploma",
    "default": "1",
    "set_only_once": 1,
-   "description": "Desmárcalo para graduados anteriores cuyo diploma impreso no trae número."
+   "description": "Desmárcalo solo si vas a cargar por partes: al final usa ⋯ → «Asignar números de diploma pendientes» en la lista de Grados para numerarlos en orden de fecha."
   },
   {
    "fieldname": "diploma_number",

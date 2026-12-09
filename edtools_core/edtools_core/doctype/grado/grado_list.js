@@ -159,8 +159,8 @@ class GenerarGrados {
 					<button type="button" class="btn btn-default btn-xs" data-apply="degree_title">${__("Poner título")}</button></div>
 			</div>
 			<div class="gg-opts">
-				<label class="gg-opt"><input type="checkbox" data-opt="assign_diploma_number">
-					<div><b>${__("Asignar número de diploma")}</b><span>${__("Ej.: MS-2026-00001. Déjalo sin marcar para graduados cuyo diploma impreso no tiene número.")}</span></div></label>
+				<label class="gg-opt"><input type="checkbox" data-opt="assign_diploma_number" checked>
+					<div><b>${__("Asignar número de diploma")}</b><span>${__("Ej.: MS-2026-00001. Desmárcalo solo si vas a cargar por partes: al final usa ⋯ → «Asignar números de diploma pendientes» para numerarlos en orden de fecha.")}</span></div></label>
 				<label class="gg-opt"><input type="checkbox" data-opt="save_program_titles" checked>
 					<div><b>${__("Guardar el título en el programa")}</b><span>${__("Si el programa no tiene abreviación (título), se guarda la que escribas.")}</span></div></label>
 			</div>
