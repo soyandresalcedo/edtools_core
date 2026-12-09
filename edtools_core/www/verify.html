@@ -22,7 +22,8 @@
 	.page { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 	.brand { display: flex; align-items: center; gap: 12px; color: var(--brand); }
-	.brand img { max-height: 40px; max-width: 160px; }
+	.brand .logo { width: 56px; height: 56px; border-radius: 10px; background: #fff; display: grid; place-items: center; overflow: hidden; flex: none; border: 1px solid var(--line); }
+	.brand .logo img { width: 100%; height: 100%; object-fit: contain; }
 	.brand b { font-size: 17px; display: block; }
 	.brand small, .top > small { color: var(--muted); font-size: 12px; }
 	.body { padding: 28px 24px; }
@@ -61,7 +62,7 @@
 	<div class="page">
 		<div class="top">
 			<div class="brand">
-				{% if institution.logo %}<img src="{{ institution.logo }}" alt="">{% endif %}
+				{% if institution.logo %}<span class="logo"><img src="{{ institution.logo }}" alt=""></span>{% endif %}
 				<div><b>{{ institution.name }}</b><small>Oficina de Registro · Verificación de grados</small></div>
 			</div>
 			{% if state in ("valid", "revoked") %}<small>Consultado: {{ checked_at }}</small>{% endif %}

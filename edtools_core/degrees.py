@@ -94,7 +94,12 @@ def institution() -> dict:
 	ws = frappe.get_cached_doc("Website Settings")
 	logo = ws.get("login_logo_image") or ws.get("app_logo") or ws.get("banner_image")
 	return {
-		"name": frappe.conf.get("institution_name") or ws.get("app_name") or "CUC University",
+		"name": (
+			frappe.conf.get("institution_name")
+			or frappe.defaults.get_global_default("company")
+			or ws.get("app_name")
+			or "CUC University"
+		),
 		"logo": get_url(logo) if logo else None,
 		"registrar_email": frappe.conf.get("registrar_email"),
 	}
