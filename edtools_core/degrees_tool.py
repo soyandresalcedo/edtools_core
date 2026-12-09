@@ -157,3 +157,194 @@ def _strip_html(text):
 	from frappe.utils import strip_html
 
 	return strip_html(text or "").strip()
+
+
+# ---------------------------------------------------------------------------
+# Carga desde Excel/CSV: ID del estudiante + fecha de grado (+ programa opcional)
+# El archivo se lee en memoria y no se guarda en el sistema (trae datos personales).
+
+import base64
+import csv
+import io
+import re
+import unicodedata
+from datetime import date, datetime, timedelta
+
+ID_RE = re.compile(r"^EDU-STU-\d{4}-\d{5}$", re.I)
+DATE_HEADERS = ("fecha de grado", "fecha grado", "graduation", "conferral", "otorgamiento", "fecha de estado", "fecha")
+PROGRAM_KEYWORDS = {
+	"MARKETING": ("MARKETING",),
+	"MASS MEDIA": ("MASS MEDIA",),
+	"INTERNATIONAL BUSINESS": ("INTERNATIONAL BUSINESS", "NEGOCIOS INTERNACIONALES"),
+}
+
+
+def _norm(text):
+	text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+	return re.sub(r"\s+", " ", text).strip().upper()
+
+
+def _read_table(filename, content):
+	raw = base64.b64decode(content.split(",", 1)[-1])
+	if (filename or "").lower().endswith(".csv"):
+		text = raw.decode("utf-8-sig", errors="replace")
+		dialect = csv.Sniffer().sniff(text[:2048], delimiters=",;\t") if text.strip() else csv.excel
+		return [list(r) for r in csv.reader(io.StringIO(text), dialect)]
+	from openpyxl import load_workbook
+
+	ws = load_workbook(io.BytesIO(raw), read_only=True, data_only=True).worksheets[0]
+	return [list(r) for r in ws.iter_rows(values_only=True)]
+
+
+def _parse_date(value, date_format):
+	if value in (None, ""):
+		return None
+	if isinstance(value, datetime):
+		return value.date()
+	if isinstance(value, date):
+		return value
+	if isinstance(value, (int, float)):  # número de serie de Excel
+		return (datetime(1899, 12, 30) + timedelta(days=float(value))).date()
+	text = str(value).strip()
+	orders = {"MDY": ("%m/%d/%Y", "%m-%d-%Y", "%m/%d/%y"), "DMY": ("%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y")}
+	for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S") + orders.get(date_format, orders["MDY"]):
+		try:
+			return datetime.strptime(text, fmt).date()
+		except ValueError:
+			continue
+	raise ValueError(text)
+
+
+def _detect_columns(table):
+	header_idx = next((i for i, r in enumerate(table[:10]) if sum(1 for v in r if v not in (None, "")) >= 2), 0)
+	headers = [_norm(h).lower() for h in table[header_idx]]
+	body = [r for r in table[header_idx + 1 :] if any(v not in (None, "") for v in r)]
+
+	def col_by_values(pred):
+		best, score = None, 0
+		for c in range(len(headers)):
+			hits = sum(1 for r in body if c < len(r) and r[c] is not None and pred(r[c]))
+			if hits > score:
+				best, score = c, hits
+		return best
+
+	id_col = col_by_values(lambda v: bool(ID_RE.match(str(v).strip())))
+	date_col = None
+	for key in DATE_HEADERS:
+		date_col = next((c for c, h in enumerate(headers) if key in h and "inicio" not in h and "start" not in h), None)
+		if date_col is not None:
+			break
+	program_col = next((c for c, h in enumerate(headers) if "program" in h), None)
+	name_col = next((c for c, h in enumerate(headers) if "nombre" in h or h in ("name", "student name")), None)
+	return body, {"id": id_col, "date": date_col, "program": program_col, "name": name_col}, table[header_idx]
+
+
+def _score_program(excel_program, program, title):
+	"""Qué tanto se parece el programa del Excel («Maestria En Marketing») al del SIS."""
+	src, dst = _norm(excel_program), _norm(f"{program} {title or ''}")
+	score = 0.0
+	src_level = degrees.level_from_text(src)
+	if src_level and src_level == degrees.level_from_program(program):
+		score += 2
+	for words in PROGRAM_KEYWORDS.values():
+		in_src = any(w in src for w in words)
+		in_dst = any(w in dst for w in words)
+		if in_src and in_dst:
+			score += 3
+		elif in_dst and not in_src:
+			score -= 1
+	return score
+
+
+@frappe.whitelist()
+def parse_graduates_file(filename, content, date_format="MDY"):
+	_check_permission()
+	try:
+		table = _read_table(filename, content)
+	except Exception:
+		frappe.throw(_("No se pudo leer el archivo. Usa un Excel (.xlsx) o CSV."))
+	body, cols, header = _detect_columns(table)
+	if cols["id"] is None:
+		frappe.throw(_("No encontré una columna con IDs de estudiante (EDU-STU-…)."))
+	if cols["date"] is None:
+		frappe.throw(_("No encontré la columna de fecha de grado (p. ej. «Fecha de grado» o «Fecha de estado»)."))
+
+	def cell(r, key):
+		c = cols[key]
+		return r[c] if c is not None and c < len(r) else None
+
+	ids = [str(cell(r, "id") or "").strip().upper() for r in body]
+	has_date = frappe.get_meta("Student").has_field("graduation_date")
+	fields = ["name", "student_name", "student_status"] + (["graduation_date"] if has_date else [])
+	students = {s.name.upper(): s for s in frappe.get_all("Student", filters={"name": ("in", [i for i in ids if i])}, fields=fields, limit_page_length=0)}
+	enrollments = {}
+	for pe in frappe.get_all(
+		"Program Enrollment",
+		filters={"student": ("in", [s.name for s in students.values()] or [""]), "docstatus": 1},
+		fields=["name", "student", "program", "enrollment_date"],
+		order_by="enrollment_date desc",
+		limit_page_length=0,
+	):
+		enrollments.setdefault(pe.student, [])
+		if pe.program not in [e.program for e in enrollments[pe.student]]:
+			enrollments[pe.student].append(pe)
+	existing = {(g.student, g.program): g for g in frappe.get_all("Grado", filters={"student": ("in", [s.name for s in students.values()] or [""])}, fields=["name", "student", "program", "status"])}
+	program_info = {}
+
+	def info(program):
+		if program not in program_info:
+			program_info[program] = {"program": program, "title": degrees.degree_title_for_program(program), "level": degrees.level_from_program(program)}
+		return program_info[program]
+
+	today_ = getdate(today())
+	rows, seen = [], set()
+	for r, sid in zip(body, ids):
+		excel_name = str(cell(r, "name") or "").strip()
+		excel_program = str(cell(r, "program") or "").strip()
+		row = {"student": sid, "student_name": excel_name, "excel_name": excel_name, "excel_program": excel_program,
+			"student_status": None, "program": None, "degree_title": None, "level": None, "conferral_date": None,
+			"graduation_date": None, "grado": None, "program_options": [], "error": None}
+		rows.append(row)
+		if not sid:
+			row["error"] = _("Fila sin ID de estudiante.")
+			continue
+		if sid in seen:
+			row["error"] = _("ID repetido en el archivo.")
+			continue
+		seen.add(sid)
+		st = students.get(sid)
+		if not st:
+			row["error"] = _("El ID no existe en el SIS.")
+			continue
+		row.update(student=st.name, student_name=st.student_name, student_status=st.student_status, graduation_date=st.get("graduation_date"))
+		try:
+			d = _parse_date(cell(r, "date"), date_format)
+		except ValueError as e:
+			d, row["error"] = None, _("Fecha no válida: {0}").format(e)
+		if d and d > today_:
+			row["error"] = _("La fecha {0} es futura.").format(d.isoformat())
+		row["conferral_date"] = d.isoformat() if d else None
+
+		options = [info(pe.program) for pe in enrollments.get(st.name, [])]
+		if not options:
+			row["error"] = row["error"] or _("No tiene matrícula validada en ningún programa.")
+			continue
+		if len(options) > 1:
+			scored = sorted(((_score_program(excel_program, o["program"], o["title"]), o) for o in options), key=lambda x: -x[0])
+			best = scored[0][1] if scored[0][0] > (scored[1][0] if len(scored) > 1 else -99) else None
+			row["program_options"] = options
+		else:
+			best = options[0]
+		if not best:
+			row["needs_program"] = True
+			continue
+		row.update(program=best["program"], degree_title=best["title"], level=best["level"])
+		g = existing.get((st.name, best["program"]))
+		if g:
+			row["grado"], row["grado_status"] = g.name, g.status
+
+	return {
+		"filename": filename,
+		"columns": {k: (str(header[v]) if v is not None else None) for k, v in cols.items()},
+		"rows": rows,
+	}

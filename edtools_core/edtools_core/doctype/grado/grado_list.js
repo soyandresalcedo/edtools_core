@@ -8,6 +8,7 @@ frappe.listview_settings["Grado"] = {
 	onload(listview) {
 		if (!frappe.model.can_create("Grado")) return;
 		listview.page.add_inner_button(__("Generar grados"), () => new GenerarGrados(listview));
+		listview.page.add_inner_button(__("Cargar desde Excel"), () => gg_upload(listview));
 	},
 };
 
@@ -70,31 +71,56 @@ const GG_STYLE = `
 .gg-opt input { margin-top: 3px; }
 .gg-opt b { display: block; font-weight: 600; color: var(--text-color); }
 .gg-opt span { color: var(--text-muted); font-size: 12px; }
+.gg-imported .gg-filters, .gg-imported .gg-chips { display: none; }
+.gg-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 10px; background: var(--subtle-fg, var(--control-bg)); }
+.gg-stats { display: flex; gap: 6px; flex-wrap: wrap; }
+.gg-pill.warn { background: var(--bg-orange, #fff3e0); color: var(--text-on-orange, #b45309); }
+.gg-pill.err, .gg-err { color: var(--red-600, #c53030); }
+.gg-pill.err { background: var(--bg-red, #fde8e8); }
+.gg-err, .gg-warn, .gg-note { font-size: 12px; margin-top: 3px; }
+.gg-warn { color: var(--text-on-orange, #b45309); }
+.gg-note { color: var(--text-light); }
+.gg-table tbody tr.err { opacity: 1; }
+.gg-table tbody tr.err td { background: rgba(229, 62, 62, .04); }
 @media (max-width: 900px) { .gg-filters, .gg-opts { grid-template-columns: 1fr; } }
 `;
 
 class GenerarGrados {
-	constructor(listview) {
+	constructor(listview, opts = {}) {
 		this.listview = listview;
+		this.imported = opts.imported || null;
 		this.rows = [];
 		this.state = { student_status: "Graduated", program: "", date_from: "", date_to: "", search: "", only_pending: 1, without_date: 1 };
 		if (!document.getElementById("gg-style")) {
 			document.head.insertAdjacentHTML("beforeend", `<style id="gg-style">${GG_STYLE}</style>`);
 		}
 		this.make();
-		this.load();
+		if (this.imported) this.set_rows(this.imported.rows, true);
+		else this.load();
+	}
+
+	set_rows(rows, imported) {
+		this.rows = (rows || []).map((row) => ({
+			...row,
+			checked: imported ? !row.error && !row.grado && !row.needs_program : false,
+			conferral_date: (imported ? row.conferral_date : row.graduation_date) || "",
+			degree_title: row.degree_title || "",
+			level: row.level || "",
+		}));
+		this.render();
 	}
 
 	make() {
 		this.dialog = new frappe.ui.Dialog({
-			title: __("Generar grados"),
+			title: this.imported ? __("Cargar grados desde Excel") : __("Generar grados"),
 			size: "extra-large",
 			fields: [{ fieldtype: "HTML", fieldname: "body" }],
 			primary_action_label: __("Crear grados"),
 			primary_action: () => this.create(),
 		});
 		const $b = (this.$b = this.dialog.fields_dict.body.$wrapper);
-		$b.html(`<div class="gg">
+		$b.html(`<div class="gg ${this.imported ? "gg-imported" : ""}">
+			${this.imported ? this.import_banner() : ""}
 			<div class="gg-filters">
 				<div><span class="gg-label">${__("Estudiantes")}</span>
 					<div class="gg-seg">
@@ -175,6 +201,16 @@ class GenerarGrados {
 			$(e.target).toggleClass("empty", !e.target.value);
 		});
 		$b.on("change", "thead input[type=checkbox]", (e) => this.select_all(e.target.checked));
+		$b.on("change", "tbody [data-prog]", (e) => {
+			const r = this.rows[cint(e.target.dataset.i)];
+			const o = (r.program_options || []).find((x) => x.program === e.target.value);
+			r.program = o ? o.program : null;
+			r.degree_title = (o && o.title) || r.degree_title || "";
+			r.level = (o && o.level) || r.level || "";
+			r.needs_program = !o;
+			r.checked = !!o;
+			this.render();
+		});
 
 		this.dialog.show();
 	}
@@ -184,14 +220,7 @@ class GenerarGrados {
 		frappe.call({ method: "edtools_core.degrees_tool.get_candidates", args: this.state }).then((r) => {
 			const data = r.message || {};
 			this.truncated = data.truncated;
-			this.rows = (data.rows || []).map((row) => ({
-				...row,
-				checked: false,
-				conferral_date: row.graduation_date || "",
-				degree_title: row.degree_title || "",
-				level: row.level || "",
-			}));
-			this.render();
+			this.set_rows(data.rows, false);
 		});
 	}
 
@@ -203,16 +232,27 @@ class GenerarGrados {
 			return this.update();
 		}
 		const today = frappe.datetime.get_today();
+		const norm = (t) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
 		const body = this.rows.map((r, i) => {
-			const done = !!r.grado;
+			const done = !!r.grado || !!r.error;
 			const dis = done ? "disabled" : "";
-			return `<tr data-i="${i}" class="${done ? "done" : ""} ${r.checked ? "sel" : ""}">
-				<td><input type="checkbox" data-i="${i}" ${r.checked ? "checked" : ""} ${dis}></td>
+			const notes = [];
+			if (r.error) notes.push(`<div class="gg-err">${esc(r.error)}</div>`);
+			if (r.needs_program) notes.push(`<div class="gg-warn">${__("Tiene varios programas: elige cuál.")}</div>`);
+			if (r.excel_name && norm(r.excel_name) !== norm(r.student_name)) notes.push(`<div class="gg-note">${__("En el archivo")}: ${esc(r.excel_name)}</div>`);
+			const program = r.program_options && r.program_options.length > 1 && !done
+				? `<select class="gg-input ${r.program ? "" : "empty"}" data-i="${i}" data-prog="1">
+					<option value="">${__("Elige el programa…")}</option>
+					${r.program_options.map((o) => `<option value="${esc(o.program)}" ${o.program === r.program ? "selected" : ""}>${esc(o.program)}</option>`).join("")}
+				</select>`
+				: esc(r.program || "—");
+			return `<tr data-i="${i}" class="${done ? "done" : ""} ${r.error ? "err" : ""} ${r.checked ? "sel" : ""}">
+				<td><input type="checkbox" data-i="${i}" ${r.checked ? "checked" : ""} ${this.selectable(r) ? "" : "disabled"}></td>
 				<td><div class="gg-name">${esc(r.student_name || r.student)}</div>
 					<div class="gg-sub"><a href="/app/student/${encodeURIComponent(r.student)}" target="_blank">${esc(r.student)}</a>
-					<span class="gg-pill ${esc(r.student_status || "")}">${esc(__(r.student_status || "—"))}</span></div></td>
-				<td class="gg-prog">${esc(r.program)}</td>
-				<td>${done
+					${r.student_status ? `<span class="gg-pill ${esc(r.student_status)}">${esc(__(r.student_status))}</span>` : ""}</div>${notes.join("")}</td>
+				<td class="gg-prog">${program}${r.excel_program ? `<div class="gg-note">${esc(r.excel_program)}</div>` : ""}</td>
+				<td>${r.error ? "" : r.grado
 					? `<a href="/app/grado/${encodeURIComponent(r.grado)}" target="_blank">${__("Ya tiene grado")}</a>`
 					: `<input class="gg-input ${r.degree_title ? "" : "empty"}" data-i="${i}" data-f="degree_title" value="${esc(r.degree_title)}" placeholder="${__("Título otorgado")}">`}</td>
 				<td><select class="gg-input ${r.level ? "" : "empty"}" data-i="${i}" data-f="level" ${dis}>
@@ -230,7 +270,7 @@ class GenerarGrados {
 
 	toggle(i, on) {
 		const r = this.rows[i];
-		if (r.grado) return;
+		if (!this.selectable(r)) return;
 		r.checked = on;
 		const $tr = this.$b.find(`tbody tr[data-i="${i}"]`).toggleClass("sel", on).removeClass("missing");
 		$tr.find("input[type=checkbox]").prop("checked", on);
@@ -238,17 +278,39 @@ class GenerarGrados {
 	}
 
 	select_all(on) {
-		this.rows.forEach((r, i) => { if (!r.grado) r.checked = on; });
+		this.rows.forEach((r) => { if (this.selectable(r)) r.checked = on; });
 		this.render();
 	}
 
+	selectable(r) {
+		return !r.grado && !r.error && !r.needs_program && !!r.program;
+	}
+
 	selected() {
-		return this.rows.filter((r) => r.checked && !r.grado);
+		return this.rows.filter((r) => r.checked && this.selectable(r));
+	}
+
+	import_banner() {
+		const rows = this.imported.rows || [];
+		const ok = rows.filter((r) => !r.error && !r.grado && !r.needs_program).length;
+		const has = rows.filter((r) => r.grado).length;
+		const warn = rows.filter((r) => r.needs_program).length;
+		const err = rows.filter((r) => r.error).length;
+		const esc = frappe.utils.escape_html;
+		return `<div class="gg-banner">
+			<div><b>${esc(this.imported.filename || "")}</b> · ${__("{0} filas", [rows.length])}
+				<div class="gg-note">${__("Columnas usadas")}: ID → ${esc(this.imported.columns.id || "—")}, ${__("fecha")} → ${esc(this.imported.columns.date || "—")}${this.imported.columns.program ? `, ${__("programa")} → ${esc(this.imported.columns.program)}` : ""}</div></div>
+			<div class="gg-stats">
+				<span class="gg-pill Active">${__("{0} listos", [ok])}</span>
+				${warn ? `<span class="gg-pill warn">${__("{0} por elegir programa", [warn])}</span>` : ""}
+				${has ? `<span class="gg-pill">${__("{0} ya tienen grado", [has])}</span>` : ""}
+				${err ? `<span class="gg-pill err">${__("{0} con problemas", [err])}</span>` : ""}
+			</div></div>`;
 	}
 
 	update() {
 		const n = this.selected().length;
-		const pending = this.rows.filter((r) => !r.grado).length;
+		const pending = this.rows.filter((r) => this.selectable(r)).length;
 		this.$b.find(".gg-count").html(
 			__("{0} estudiantes · {1} seleccionados", [`<b>${this.rows.length}</b>`, `<b>${n}</b>`]) +
 			(this.truncated ? ` · ${__("se muestran los primeros 1000, usa los filtros")}` : "")
@@ -315,6 +377,46 @@ class GenerarGrados {
 		}
 		frappe.msgprint({ title: __("Resultado"), message: html, indicator: failed.length ? "orange" : "green" });
 		this.listview.refresh();
-		this.load();
+		if (!this.imported) return this.load();
+		(res.results || []).forEach((x) => {
+			if (!x.ok) return;
+			const r = this.rows.find((y) => y.student === x.student && y.program === x.program);
+			if (r) { r.grado = x.grado; r.checked = false; }
+		});
+		this.render();
 	}
+}
+
+function gg_upload(listview) {
+	const d = new frappe.ui.Dialog({
+		title: __("Cargar graduados desde Excel"),
+		fields: [
+			{ fieldtype: "HTML", fieldname: "help", options: `<div class="text-muted" style="font-size: 13px; line-height: 1.5;">
+				${__("El archivo debe tener una columna con el <b>ID del estudiante</b> (EDU-STU-…) y otra con la <b>fecha de grado</b> (p. ej. «Fecha de grado» o «Fecha de estado»). Si trae el <b>programa</b>, se usa para escoger la matrícula correcta.")}
+				<br>${__("El archivo solo se lee: no se guarda en el sistema. Antes de crear nada podrás revisar cada fila.")}</div>` },
+			{ fieldtype: "Select", fieldname: "date_format", label: __("Formato de la fecha en el archivo"), reqd: 1, default: "MDY",
+				options: [{ value: "MDY", label: __("Mes/Día/Año (07/24/2026)") }, { value: "DMY", label: __("Día/Mes/Año (24/07/2026)") }] },
+			{ fieldtype: "HTML", fieldname: "file", options: `<input type="file" accept=".xlsx,.csv" class="form-control" style="padding: 6px;">` },
+		],
+		primary_action_label: __("Leer archivo"),
+		primary_action(values) {
+			const file = d.$wrapper.find("input[type=file]")[0].files[0];
+			if (!file) return frappe.show_alert({ message: __("Elige el archivo."), indicator: "orange" });
+			if (file.size > 5 * 1024 * 1024) return frappe.msgprint(__("El archivo pesa más de 5 MB."));
+			const reader = new FileReader();
+			reader.onload = () => {
+				frappe.call({
+					method: "edtools_core.degrees_tool.parse_graduates_file",
+					args: { filename: file.name, content: reader.result, date_format: values.date_format },
+					freeze: true,
+					freeze_message: __("Leyendo y cruzando con el SIS…"),
+				}).then((r) => {
+					d.hide();
+					new GenerarGrados(listview, { imported: r.message });
+				});
+			};
+			reader.readAsDataURL(file);
+		},
+	});
+	d.show();
 }
