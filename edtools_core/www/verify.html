@@ -98,7 +98,6 @@
 			<dl>
 				<dt>Nombre completo · Full name</dt><dd>{{ (degree.student_name or "")|upper }}</dd>
 				<dt>Grado · Degree</dt><dd>{{ degree.degree_title }}</dd>
-				<dt>Programa · Program</dt><dd>{{ degree.program }}</dd>
 				<dt>Fecha de otorgamiento · Conferral date</dt><dd>{{ degree.conferral_es }} · {{ degree.conferral_en }}</dd>
 				{% if degree.diploma_number %}<dt>N.º de diploma · Diploma no.</dt><dd class="code">{{ degree.diploma_number }}</dd>{% endif %}
 				<dt>Código de verificación · Verification code</dt><dd class="code">{{ degree.verification_code }}</dd>

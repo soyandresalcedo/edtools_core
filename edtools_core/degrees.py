@@ -174,7 +174,6 @@ def public_payload(grado: dict) -> dict:
 	return {
 		"student_name": grado.student_name,
 		"degree_title": grado.degree_title,
-		"program": grado.program,
 		"conferral_es": date_es(grado.conferral_date),
 		"conferral_en": date_en(grado.conferral_date),
 		"diploma_number": grado.diploma_number,
