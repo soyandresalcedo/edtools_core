@@ -134,7 +134,8 @@ class Grado(Document):
 		changes = {}
 		if current.student_status != "Graduated":
 			changes["student_status"] = "Graduated"
-			changes["status_change_date"] = today()
+			if meta.has_field("status_change_date"):
+				changes["status_change_date"] = today()
 		if has_date and not current.get("graduation_date") and self.conferral_date:
 			changes["graduation_date"] = self.conferral_date
 		if changes:

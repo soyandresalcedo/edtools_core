@@ -140,10 +140,21 @@ def create_grados(rows, assign_diploma_number=0, save_program_titles=1):
 				titles_saved.add(row.program)
 			frappe.db.commit()
 			result.update(ok=True, grado=doc.name, code=doc.verification_code, diploma_number=doc.diploma_number)
-		except Exception as e:
+		except frappe.ValidationError as e:
+			# Mensajes de negocio (frappe.throw): ya están escritos para el usuario.
 			frappe.db.rollback()
 			frappe.clear_messages()
-			result.update(ok=False, error=_strip_html(str(e)) or e.__class__.__name__)
+			result.update(ok=False, error=_strip_html(str(e)) or _("No se pudo validar el grado."))
+		except Exception:
+			# Fallos técnicos: mensaje entendible y el detalle queda en el Error Log.
+			frappe.db.rollback()
+			frappe.clear_messages()
+			log = frappe.log_error(title=f"Generar grados: {row.student}", reference_doctype="Student", reference_name=row.student)
+			frappe.db.commit()
+			result.update(
+				ok=False,
+				error=_("Error interno al guardar. Avísale a soporte con la referencia {0}.").format(getattr(log, "name", "")),
+			)
 		results.append(result)
 
 	return {
