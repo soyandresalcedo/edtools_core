@@ -9,6 +9,9 @@ frappe.listview_settings["Grado"] = {
 		if (!frappe.model.can_create("Grado")) return;
 		listview.page.add_inner_button(__("Generar grados"), () => new GenerarGrados(listview));
 		listview.page.add_inner_button(__("Cargar desde Excel"), () => gg_upload(listview));
+		listview.page.add_menu_item(__("Asignar números de diploma pendientes"), () => gg_number(listview));
+		listview.page.add_action_item(__("Asignar número de diploma"), () =>
+			gg_number(listview, listview.get_checked_items(true)));
 	},
 };
 
@@ -419,4 +422,29 @@ function gg_upload(listview) {
 		},
 	});
 	d.show();
+}
+
+function gg_number(listview, names) {
+	const args = names && names.length ? { names } : {};
+	frappe.call({ method: "edtools_core.degrees_tool.pending_diploma_numbers", args }).then((r) => {
+		const n = r.message || 0;
+		if (!n) return frappe.msgprint(__("No hay grados vigentes sin número de diploma{0}.", [args.names ? " " + __("en la selección") : ""]));
+		frappe.confirm(
+			__("Se asignará número de diploma a <b>{0}</b> grados, en orden de fecha de otorgamiento, por nivel y año (ej.: MS-2025-00001, MS-2026-00001). El ID de cada registro pasará a ser su número. <br><br>Los números no se pueden cambiar después. ¿Continuar?", [n]),
+			() => frappe.call({
+				method: "edtools_core.degrees_tool.assign_diploma_numbers",
+				args,
+				freeze: true,
+				freeze_message: __("Asignando números…"),
+			}).then((res) => {
+				const m = res.message || {};
+				frappe.msgprint({
+					title: __("Números asignados"),
+					indicator: "green",
+					message: __("Se numeraron {0} grados ({1} … {2}).", [`<b>${m.count}</b>`, m.first || "", m.last || ""]),
+				});
+				listview.refresh();
+			})
+		);
+	});
 }

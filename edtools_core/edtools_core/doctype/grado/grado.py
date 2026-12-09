@@ -56,9 +56,15 @@ class Grado(Document):
 				frappe.throw(_("Indica el nivel (AS, BS o MS) para asignar el número de diploma."))
 			if not self.conferral_date:
 				frappe.throw(_("Indica la fecha de otorgamiento."))
-			year = getdate(self.conferral_date).year
-			# Consecutivo por nivel y año (tabla Series de Frappe, con bloqueo): MS-2026-00001
-			self.diploma_number = make_autoname(f"{self.level}-{year}-.#####")
+			self.diploma_number = next_diploma_number(self.level, self.conferral_date)
+
+	def autoname(self):
+		# El ID del registro es el número de diploma (MS-2026-00001) o, si no tiene, el código de verificación.
+		self.name = self.diploma_number or self.verification_code
+
+	def before_rename(self, old, new, merge=False):
+		if merge or not frappe.flags.grado_numbering:
+			frappe.throw(_("El ID de un grado no se cambia a mano: se asigna con el número de diploma."))
 
 	def on_update(self):
 		if self.status == "Vigente":
@@ -140,3 +146,8 @@ class Grado(Document):
 			changes["graduation_date"] = self.conferral_date
 		if changes:
 			frappe.db.set_value("Student", self.student, changes)
+
+
+def next_diploma_number(level, conferral_date):
+	"""Consecutivo por nivel y año de otorgamiento (tabla Series de Frappe, con bloqueo): MS-2026-00001."""
+	return make_autoname(f"{level}-{getdate(conferral_date).year}-.#####")

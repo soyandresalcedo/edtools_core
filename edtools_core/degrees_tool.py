@@ -359,3 +359,60 @@ def parse_graduates_file(filename, content, date_format="MDY"):
 		"columns": {k: (str(header[v]) if v is not None else None) for k, v in cols.items()},
 		"rows": rows,
 	}
+
+
+# ---------------------------------------------------------------------------
+# Numeración de diplomas para grados que no tienen número.
+
+@frappe.whitelist()
+def pending_diploma_numbers(names=None):
+	_check_permission()
+	return len(_pending(names))
+
+
+def _pending(names=None):
+	filters = [["diploma_number", "is", "not set"], ["status", "=", "Vigente"]]
+	if names:
+		filters.append(["name", "in", frappe.parse_json(names)])
+	rows = frappe.get_all("Grado", filters=filters, fields=["name", "level", "conferral_date", "student_name", "creation"], limit_page_length=0)
+	# Orden cronológico: fecha de otorgamiento, luego nombre (dentro de una misma ceremonia).
+	rows.sort(key=lambda r: (getdate(r.conferral_date), (r.student_name or "").lower(), r.creation))
+	return rows
+
+
+@frappe.whitelist()
+def assign_diploma_numbers(names=None):
+	"""Asigna número de diploma (por nivel y año, en orden de otorgamiento) a los grados vigentes que no
+	tienen, y renombra cada registro con su número. Todo o nada: si uno falla no se asigna ninguno."""
+	from edtools_core.edtools_core.doctype.grado.grado import next_diploma_number
+
+	_check_permission()
+	if not frappe.has_permission("Grado", "write"):
+		frappe.throw(_("No tienes permiso para modificar Grados."), frappe.PermissionError)
+	rows = _pending(names)
+	missing = [r.name for r in rows if not r.level or not r.conferral_date]
+	if missing:
+		frappe.throw(_("Estos grados no tienen nivel o fecha de otorgamiento: {0}").format(", ".join(missing[:10])))
+
+	frappe.flags.grado_numbering = True
+	assigned = []
+	try:
+		# Grados que ya tenían número pero conservan un ID antiguo: el ID pasa a ser su número.
+		for g in frappe.get_all("Grado", filters=[["diploma_number", "is", "set"]], fields=["name", "diploma_number"], limit_page_length=0):
+			if g.name != g.diploma_number:
+				frappe.rename_doc("Grado", g.name, g.diploma_number, force=True, show_alert=False)
+		for r in rows:
+			number = next_diploma_number(r.level, r.conferral_date)
+			frappe.db.set_value("Grado", r.name, "diploma_number", number, update_modified=False)
+			frappe.rename_doc("Grado", r.name, number, force=True, show_alert=False)
+			assigned.append({"old": r.name, "new": number, "student_name": r.student_name})
+		frappe.db.commit()
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="Asignar números de diploma")
+		frappe.throw(_("No se pudo asignar la numeración; no se cambió ningún grado. Revisa el Error Log."))
+	finally:
+		frappe.flags.grado_numbering = False
+
+	first, last = (assigned[0]["new"], assigned[-1]["new"]) if assigned else (None, None)
+	return {"count": len(assigned), "first": first, "last": last}
