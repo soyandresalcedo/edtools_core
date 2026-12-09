@@ -72,6 +72,8 @@ role_home_page = {
 website_route_rules = [
 	{"from_route": "/me", "to_route": "me_redirect"},
 	{"from_route": "/profile", "to_route": "me_redirect"},
+	# Verificación pública de grados (edtools_core/degrees.py)
+	{"from_route": "/verify/<code>", "to_route": "verify"},
 ]
 
 # Resolver: /student-portal y /student-portal/schedule (etc.) sirven el mismo HTML para que F5 no dé 404
@@ -101,6 +103,9 @@ standard_portal_menu_items = [
 # ----------
 
 # add methods and filters to jinja environment
+jinja = {
+	"methods": ["edtools_core.degrees.grado_certificate_context"],
+}
 # jinja = {
 # 	"methods": "edtools_core.utils.jinja_methods",
 # 	"filters": "edtools_core.utils.jinja_filters"

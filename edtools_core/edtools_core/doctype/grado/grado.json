@@ -1,0 +1,240 @@
+{
+ "actions": [],
+ "creation": "2026-12-09 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [
+  {
+   "link_doctype": "Grado Consulta",
+   "link_fieldname": "grado",
+   "group": "Verificación"
+  }
+ ],
+ "modified": "2026-12-09 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "EdTools Core",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "hash",
+ "fields": [
+  {
+   "fieldname": "student",
+   "fieldtype": "Link",
+   "label": "Estudiante",
+   "options": "Student",
+   "reqd": 1,
+   "set_only_once": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "student_name",
+   "fieldtype": "Data",
+   "label": "Nombre completo",
+   "fetch_from": "student.student_name",
+   "read_only": 1,
+   "in_list_view": 1,
+   "bold": 1,
+   "description": "Es el nombre que aparece en la página de verificación y en la constancia. Se toma del estudiante."
+  },
+  {
+   "fieldname": "program",
+   "fieldtype": "Link",
+   "label": "Programa",
+   "options": "Program",
+   "reqd": 1,
+   "set_only_once": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "program_enrollment",
+   "fieldtype": "Link",
+   "label": "Matrícula (Program Enrollment)",
+   "options": "Program Enrollment"
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "degree_title",
+   "fieldtype": "Data",
+   "label": "Título otorgado",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Tal como aparece en el diploma. Ej.: Master of Science in Marketing."
+  },
+  {
+   "fieldname": "level",
+   "fieldtype": "Select",
+   "label": "Nivel",
+   "options": "\nAS\nBS\nMS",
+   "reqd": 1,
+   "set_only_once": 1,
+   "in_standard_filter": 1,
+   "description": "Se llena solo si el programa empieza con (AS), (BS) o (MS)."
+  },
+  {
+   "fieldname": "conferral_date",
+   "fieldtype": "Date",
+   "label": "Fecha de otorgamiento",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Estado",
+   "options": "Vigente\nRevocado",
+   "default": "Vigente",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "verification_section",
+   "fieldtype": "Section Break",
+   "label": "Verificación"
+  },
+  {
+   "fieldname": "verification_code",
+   "fieldtype": "Data",
+   "label": "Código de verificación",
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "description": "Se genera automáticamente al guardar y no se puede cambiar."
+  },
+  {
+   "fieldname": "verification_url",
+   "fieldtype": "Data",
+   "label": "Enlace de verificación",
+   "options": "URL",
+   "read_only": 1,
+   "no_copy": 1,
+   "is_virtual": 1
+  },
+  {
+   "fieldname": "column_break_verif",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assign_diploma_number",
+   "fieldtype": "Check",
+   "label": "Asignar número de diploma",
+   "default": "1",
+   "set_only_once": 1,
+   "description": "Desmárcalo para graduados anteriores cuyo diploma impreso no trae número."
+  },
+  {
+   "fieldname": "diploma_number",
+   "fieldtype": "Data",
+   "label": "Número de diploma",
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1,
+   "description": "Consecutivo por nivel y año de otorgamiento: MS-2026-00001, BS-2026-00001…"
+  },
+  {
+   "fieldname": "revocation_section",
+   "fieldtype": "Section Break",
+   "label": "Revocación",
+   "depends_on": "eval:doc.status=='Revocado'"
+  },
+  {
+   "fieldname": "revoked_on",
+   "fieldtype": "Date",
+   "label": "Fecha de revocación",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_rev",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "revocation_reason",
+   "fieldtype": "Small Text",
+   "label": "Motivo",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Notas internas",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notas",
+   "description": "No se muestran en la página pública."
+  }
+ ],
+ "title_field": "student_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "student_name,diploma_number,verification_code,degree_title",
+ "track_changes": 1,
+ "default_print_format": "Constancia de Grado",
+ "name": "Grado",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "share": 1,
+   "email": 1
+  },
+  {
+   "role": "Education Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "share": 1,
+   "email": 1
+  },
+  {
+   "role": "Academics User",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "field_order": [
+  "student",
+  "student_name",
+  "program",
+  "program_enrollment",
+  "column_break_main",
+  "degree_title",
+  "level",
+  "conferral_date",
+  "status",
+  "verification_section",
+  "verification_code",
+  "verification_url",
+  "column_break_verif",
+  "assign_diploma_number",
+  "diploma_number",
+  "revocation_section",
+  "revoked_on",
+  "column_break_rev",
+  "revocation_reason",
+  "notes_section",
+  "notes"
+ ]
+}

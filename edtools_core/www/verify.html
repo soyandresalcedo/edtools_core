@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ title }}</title>
+<style>
+	:root {
+		--bg: #f4f5f7; --card: #ffffff; --ink: #111827; --muted: #6b7280; --line: #e5e7eb; --brand: #1f2a44;
+		--ok: #15803d; --ok-bg: #ecfdf3; --bad: #b91c1c; --bad-bg: #fef2f2; --warn: #92400e; --warn-bg: #fffbeb;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #0f1115; --card: #171a21; --ink: #f3f4f6; --muted: #9ca3af; --line: #2a2f3a; --brand: #c7d2fe;
+			--ok: #4ade80; --ok-bg: #0f2a1a; --bad: #f87171; --bad-bg: #2a1212; --warn: #fbbf24; --warn-bg: #2a2110;
+		}
+	}
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--ink); font-family: Inter, -apple-system, "Segoe UI", Roboto, system-ui, sans-serif; font-size: 15px; line-height: 1.5; }
+	.wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px 56px; }
+	.page { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+	.brand { display: flex; align-items: center; gap: 12px; color: var(--brand); }
+	.brand img { max-height: 40px; max-width: 160px; }
+	.brand b { font-size: 17px; display: block; }
+	.brand small, .top > small { color: var(--muted); font-size: 12px; }
+	.body { padding: 28px 24px; }
+	h1 { font-size: 20px; margin: 0 0 4px; }
+	.lead { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+	.status { display: flex; gap: 14px; align-items: flex-start; border-radius: 12px; padding: 16px 18px; margin-bottom: 22px; }
+	.status svg { width: 28px; height: 28px; flex: none; }
+	.status h2 { margin: 0 0 2px; font-size: 17px; }
+	.status p { margin: 0; font-size: 14px; }
+	.status em { opacity: .85; }
+	.s-ok { background: var(--ok-bg); color: var(--ok); }
+	.s-bad { background: var(--bad-bg); color: var(--bad); }
+	.s-warn { background: var(--warn-bg); color: var(--warn); }
+	dl { display: grid; grid-template-columns: 220px 1fr; margin: 0; border-top: 1px solid var(--line); }
+	dt, dd { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+	dt { color: var(--muted); font-size: 13px; }
+	dd { font-weight: 600; }
+	.code { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .04em; }
+	form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+	label.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+	input { flex: 1; min-width: 200px; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); text-transform: uppercase; }
+	input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+	button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--ink); color: var(--card); cursor: pointer; }
+	.again { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+	.again p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+	.foot { padding: 14px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; }
+	@media (max-width: 600px) {
+		dl { grid-template-columns: 1fr; }
+		dt { padding-bottom: 0; border-bottom: 0; }
+		.body, .top, .foot { padding-left: 16px; padding-right: 16px; }
+	}
+</style>
+</head>
+<body>
+<div class="wrap">
+	<div class="page">
+		<div class="top">
+			<div class="brand">
+				{% if institution.logo %}<img src="{{ institution.logo }}" alt="">{% endif %}
+				<div><b>{{ institution.name }}</b><small>Oficina de Registro · Verificación de grados</small></div>
+			</div>
+			{% if state in ("valid", "revoked") %}<small>Consultado: {{ checked_at }}</small>{% endif %}
+		</div>
+
+		<div class="body">
+		{% if state == "valid" %}
+			<div class="status s-ok" role="status">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>
+				<div><h2>Grado verificado</h2><p>{{ institution.name }} confirma que el siguiente grado fue otorgado y se encuentra vigente.<br><em>Degree verified: this degree was conferred by {{ institution.name }} and is valid.</em></p></div>
+			</div>
+		{% elif state == "revoked" %}
+			<div class="status s-bad" role="status">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>
+				<div><h2>Grado revocado</h2><p>Este grado fue otorgado, pero {{ institution.name }} lo revocó{% if degree.revoked_es %} el {{ degree.revoked_es }}{% endif %}. Para más información, contacte a la Oficina de Registro.<br><em>Degree revoked: this degree is no longer valid.</em></p></div>
+			</div>
+		{% elif state in ("notfound", "invalid") %}
+			<div class="status s-warn" role="status">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+				<div><h2>No encontramos ese código</h2><p>Revise que esté escrito tal como aparece en la constancia{% if code %} (consultado: <span class="code">{{ code }}</span>){% endif %}. Si el problema continúa, contacte a la Oficina de Registro.<br><em>Verification code not found.</em></p></div>
+			</div>
+		{% elif state == "limited" %}
+			<div class="status s-warn" role="status">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/></svg>
+				<div><h2>Demasiadas consultas</h2><p>Por seguridad, espere unos minutos antes de volver a intentarlo.<br><em>Too many attempts. Please try again in a few minutes.</em></p></div>
+			</div>
+		{% else %}
+			<h1>Verificación de grados</h1>
+			<p class="lead">Ingrese el código de verificación que aparece en la constancia de grado.<br><em>Enter the verification code printed on the degree certificate.</em></p>
+		{% endif %}
+
+		{% if state in ("valid", "revoked") %}
+			<dl>
+				<dt>Nombre completo · Full name</dt><dd>{{ (degree.student_name or "")|upper }}</dd>
+				<dt>Grado · Degree</dt><dd>{{ degree.degree_title }}</dd>
+				<dt>Programa · Program</dt><dd>{{ degree.program }}</dd>
+				<dt>Fecha de otorgamiento · Conferral date</dt><dd>{{ degree.conferral_es }} · {{ degree.conferral_en }}</dd>
+				{% if degree.diploma_number %}<dt>N.º de diploma · Diploma no.</dt><dd class="code">{{ degree.diploma_number }}</dd>{% endif %}
+				<dt>Código de verificación · Verification code</dt><dd class="code">{{ degree.verification_code }}</dd>
+			</dl>
+		{% endif %}
+
+		{% if state != "limited" %}
+			<div class="{% if state != 'empty' %}again{% endif %}">
+				{% if state != "empty" %}<p>Verificar otro código · Verify another code</p>{% endif %}
+				<form method="get" action="/verify">
+					<label class="sr" for="code">Código de verificación</label>
+					<input id="code" name="code" placeholder="{{ code_prefix }}-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required>
+					<button type="submit">Verificar</button>
+				</form>
+			</div>
+		{% endif %}
+		</div>
+
+		<div class="foot">
+			<span>Esta página no muestra notas, documentos de identidad ni datos financieros.</span>
+			{% if institution.registrar_email %}<span>Contacto: {{ institution.registrar_email }}</span>{% endif %}
+		</div>
+	</div>
+</div>
+</body>
+</html>
