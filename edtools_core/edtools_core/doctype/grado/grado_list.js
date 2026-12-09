@@ -11,69 +11,177 @@ frappe.listview_settings["Grado"] = {
 	},
 };
 
+const GG_STYLE = `
+.gg { --gg-r: 8px; font-size: 13px; }
+.gg-filters { display: grid; grid-template-columns: auto minmax(220px, 1.3fr) minmax(250px, 1fr) minmax(200px, 1fr); gap: 12px; align-items: end; }
+.gg-label { display: block; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px; }
+.gg-seg { display: inline-flex; background: var(--control-bg); border-radius: var(--gg-r); padding: 3px; gap: 2px; }
+.gg-seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
+.gg-seg button.on { background: var(--fg-color); color: var(--text-color); box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.08)); }
+.gg-program .frappe-control { margin: 0; }
+.gg-program .form-group { margin-bottom: 0; }
+.gg-program .control-label, .gg-program .help-box { display: none; }
+.gg-range { display: flex; align-items: center; gap: 6px; }
+.gg-range span { color: var(--text-muted); }
+.gg-input { width: 100%; height: 30px; padding: 4px 10px; border: 1px solid transparent; border-radius: var(--gg-r); background: var(--control-bg); color: var(--text-color); font-size: 13px; outline: none; }
+.gg-input:focus { border-color: var(--primary); background: var(--fg-color); box-shadow: 0 0 0 2px var(--bg-blue, rgba(46,125,229,.15)); }
+.gg-input::placeholder { color: var(--text-light); }
+[data-theme="dark"] .gg input[type="date"] { color-scheme: dark; }
+.gg select.gg-input { padding-right: 22px; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 12px) 13px, calc(100% - 8px) 13px; background-size: 4px 4px; background-repeat: no-repeat; }
+.gg-search { position: relative; }
+.gg-search svg { position: absolute; left: 9px; top: 8px; width: 14px; height: 14px; color: var(--text-light); }
+.gg-search .gg-input { padding-left: 30px; }
+.gg-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.gg-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-color); border-radius: 999px; padding: 4px 12px; background: var(--fg-color); color: var(--text-muted); cursor: pointer; user-select: none; }
+.gg-chip.on { border-color: var(--primary); color: var(--primary); background: var(--bg-blue, rgba(46,125,229,.08)); }
+.gg-chip .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; }
+.gg-chip.on .dot::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.gg-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 8px; }
+.gg-count { color: var(--text-muted); }
+.gg-count b { color: var(--text-color); }
+.gg-link { border: 0; background: none; color: var(--primary); padding: 0; font-weight: 500; }
+.gg-link + .gg-link { margin-left: 14px; }
+.gg-wrap { border: 1px solid var(--border-color); border-radius: 10px; overflow: auto; max-height: min(50vh, 480px); }
+.gg-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.gg-table th { position: sticky; top: 0; z-index: 2; background: var(--subtle-fg, var(--control-bg)); color: var(--text-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border-color); }
+.gg-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-color); vertical-align: middle; }
+.gg-table tr:last-child td { border-bottom: 0; }
+.gg-table tbody tr { cursor: pointer; transition: background .1s; }
+.gg-table tbody tr:hover td { background: var(--subtle-fg, var(--control-bg)); }
+.gg-table tbody tr.sel td { background: var(--bg-blue, rgba(46,125,229,.06)); }
+.gg-table tbody tr.done { cursor: default; opacity: .6; }
+.gg-table tbody tr.missing td { box-shadow: inset 0 0 0 9999px rgba(229, 62, 62, .06); }
+.gg-table tbody tr.missing .gg-input.empty { border-color: var(--red-500, #e53e3e); }
+.gg-table input[type="checkbox"] { margin: 0; cursor: pointer; }
+.gg-name { font-weight: 600; color: var(--text-color); }
+.gg-sub { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--text-muted); font-size: 12px; }
+.gg-pill { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 18px; font-weight: 500; background: var(--bg-gray, var(--control-bg)); color: var(--text-on-gray, var(--text-muted)); }
+.gg-pill.Graduated { background: var(--bg-blue); color: var(--text-on-blue); }
+.gg-pill.Active { background: var(--bg-green); color: var(--text-on-green); }
+.gg-prog { color: var(--text-muted); line-height: 1.35; }
+.gg-empty { padding: 40px 16px; text-align: center; color: var(--text-muted); }
+.gg-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: var(--subtle-fg, var(--control-bg)); }
+.gg-bulk .ttl { font-weight: 600; margin-right: 4px; }
+.gg-bulk .grp { display: flex; gap: 6px; align-items: center; }
+.gg-bulk .gg-input { background: var(--fg-color); }
+.gg-bulk[data-n="0"] .grp { opacity: .55; pointer-events: none; }
+.gg-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+.gg-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 10px; cursor: pointer; }
+.gg-opt input { margin-top: 3px; }
+.gg-opt b { display: block; font-weight: 600; color: var(--text-color); }
+.gg-opt span { color: var(--text-muted); font-size: 12px; }
+@media (max-width: 900px) { .gg-filters, .gg-opts { grid-template-columns: 1fr; } }
+`;
+
 class GenerarGrados {
 	constructor(listview) {
 		this.listview = listview;
 		this.rows = [];
+		this.state = { student_status: "Graduated", program: "", date_from: "", date_to: "", search: "", only_pending: 1, without_date: 1 };
+		if (!document.getElementById("gg-style")) {
+			document.head.insertAdjacentHTML("beforeend", `<style id="gg-style">${GG_STYLE}</style>`);
+		}
 		this.make();
 		this.load();
 	}
 
 	make() {
-		const reload = () => this.load_debounced();
-		this.load_debounced = frappe.utils.debounce(() => this.load(), 350);
 		this.dialog = new frappe.ui.Dialog({
 			title: __("Generar grados"),
 			size: "extra-large",
-			fields: [
-				{ fieldtype: "HTML", fieldname: "intro", options: `<p class="text-muted small mb-2">${__(
-					"Busca los estudiantes, marca los que quieres y revisa el título y la fecha de otorgamiento de cada uno. Cada grado recibe su código de verificación."
-				)}</p>` },
-				{ fieldtype: "Select", fieldname: "student_status", label: __("Estado del estudiante"), options: ["Graduated", "Todos"], default: "Graduated", change: reload },
-				{ fieldtype: "Link", fieldname: "program", label: __("Programa"), options: "Program", change: reload },
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Date", fieldname: "date_from", label: __("Fecha de grado desde"), change: reload },
-				{ fieldtype: "Date", fieldname: "date_to", label: __("Fecha de grado hasta"), change: reload },
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Data", fieldname: "search", label: __("Buscar por nombre"), change: reload },
-				{ fieldtype: "Check", fieldname: "only_pending", label: __("Ocultar los que ya tienen grado"), default: 1, change: reload },
-				{ fieldtype: "Check", fieldname: "without_date", label: __("Incluir los que no tienen fecha de grado"), default: 1, change: reload },
-				{ fieldtype: "Section Break" },
-				{ fieldtype: "HTML", fieldname: "table" },
-				{ fieldtype: "Section Break", label: __("Aplicar a los seleccionados") },
-				{ fieldtype: "Date", fieldname: "bulk_date", label: __("Fecha de otorgamiento") },
-				{ fieldtype: "Button", fieldname: "apply_date", label: __("Poner esta fecha"), click: () => this.apply("conferral_date", this.dialog.get_value("bulk_date")) },
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Data", fieldname: "bulk_title", label: __("Título otorgado") },
-				{ fieldtype: "Button", fieldname: "apply_title", label: __("Poner este título"), click: () => this.apply("degree_title", this.dialog.get_value("bulk_title")) },
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Check", fieldname: "assign_diploma_number", label: __("Asignar número de diploma"), default: 0,
-					description: __("Déjalo sin marcar para graduados cuyo diploma impreso no tiene número.") },
-				{ fieldtype: "Check", fieldname: "save_program_titles", label: __("Guardar el título en el programa"), default: 1,
-					description: __("Si el programa aún no tiene título, se guarda para la próxima vez.") },
-			],
+			fields: [{ fieldtype: "HTML", fieldname: "body" }],
 			primary_action_label: __("Crear grados"),
 			primary_action: () => this.create(),
 		});
-		this.$table = this.dialog.fields_dict.table.$wrapper;
-		this.$table.on("change", "input, select", (e) => this.on_input(e));
+		const $b = (this.$b = this.dialog.fields_dict.body.$wrapper);
+		$b.html(`<div class="gg">
+			<div class="gg-filters">
+				<div><span class="gg-label">${__("Estudiantes")}</span>
+					<div class="gg-seg">
+						<button type="button" data-status="Graduated" class="on">${__("Graduados")}</button>
+						<button type="button" data-status="Todos">${__("Todos")}</button>
+					</div></div>
+				<div><span class="gg-label">${__("Programa")}</span><div class="gg-program"></div></div>
+				<div><span class="gg-label">${__("Fecha de grado")}</span>
+					<div class="gg-range"><input type="date" class="gg-input" data-filter="date_from" title="${__("Desde")}"><span>–</span><input type="date" class="gg-input" data-filter="date_to" title="${__("Hasta")}"></div></div>
+				<div><span class="gg-label">${__("Buscar")}</span>
+					<div class="gg-search">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+						<input class="gg-input" data-filter="search" placeholder="${__("Nombre o ID del estudiante")}"></div></div>
+			</div>
+			<div class="gg-chips">
+				<span class="gg-chip on" data-toggle="only_pending"><span class="dot"></span>${__("Ocultar los que ya tienen grado")}</span>
+				<span class="gg-chip on" data-toggle="without_date"><span class="dot"></span>${__("Incluir los que no tienen fecha de grado")}</span>
+			</div>
+			<div class="gg-toolbar">
+				<div class="gg-count"></div>
+				<div><button type="button" class="gg-link" data-act="all">${__("Seleccionar todos")}</button><button type="button" class="gg-link" data-act="none">${__("Quitar selección")}</button></div>
+			</div>
+			<div class="gg-wrap"></div>
+			<div class="gg-bulk" data-n="0">
+				<span class="ttl gg-bulk-ttl"></span>
+				<div class="grp"><input type="date" class="gg-input" data-bulk="conferral_date" style="width: 150px" max="${frappe.datetime.get_today()}">
+					<button type="button" class="btn btn-default btn-xs" data-apply="conferral_date">${__("Poner fecha")}</button></div>
+				<div class="grp"><input class="gg-input" data-bulk="degree_title" style="width: 280px" placeholder="${__("Título otorgado")}">
+					<button type="button" class="btn btn-default btn-xs" data-apply="degree_title">${__("Poner título")}</button></div>
+			</div>
+			<div class="gg-opts">
+				<label class="gg-opt"><input type="checkbox" data-opt="assign_diploma_number">
+					<div><b>${__("Asignar número de diploma")}</b><span>${__("Ej.: MS-2026-00001. Déjalo sin marcar para graduados cuyo diploma impreso no tiene número.")}</span></div></label>
+				<label class="gg-opt"><input type="checkbox" data-opt="save_program_titles" checked>
+					<div><b>${__("Guardar el título en el programa")}</b><span>${__("Si el programa no tiene abreviación (título), se guarda la que escribas.")}</span></div></label>
+			</div>
+		</div>`);
+
+		// Programa: control Link de Frappe (autocompletado)
+		this.program = frappe.ui.form.make_control({
+			parent: $b.find(".gg-program"),
+			df: { fieldtype: "Link", options: "Program", fieldname: "gg_program", placeholder: __("Todos los programas"),
+				change: () => this.set_filter("program", this.program.get_value() || "") },
+			render_input: true,
+		});
+		this.program.refresh();
+
+		const reload = frappe.utils.debounce(() => this.load(), 300);
+		this.set_filter = (key, value) => { if (this.state[key] !== value) { this.state[key] = value; reload(); } };
+
+		$b.on("click", ".gg-seg button", (e) => {
+			$b.find(".gg-seg button").removeClass("on");
+			$(e.currentTarget).addClass("on");
+			this.set_filter("student_status", e.currentTarget.dataset.status);
+		});
+		$b.on("input change", "[data-filter]", (e) => this.set_filter(e.target.dataset.filter, e.target.value));
+		$b.on("click", ".gg-chip", (e) => {
+			const $c = $(e.currentTarget).toggleClass("on");
+			this.set_filter($c.data("toggle"), $c.hasClass("on") ? 1 : 0);
+		});
+		$b.on("click", "[data-act]", (e) => this.select_all(e.currentTarget.dataset.act === "all"));
+		$b.on("click", "[data-apply]", (e) => {
+			const f = e.currentTarget.dataset.apply;
+			this.apply(f, $b.find(`[data-bulk="${f}"]`).val());
+		});
+
+		// Tabla
+		$b.on("click", "tbody tr", (e) => {
+			if ($(e.target).is("input, select, a, option")) return;
+			const i = e.currentTarget.dataset.i;
+			if (i === undefined || this.rows[i].grado) return;
+			this.toggle(cint(i), !this.rows[i].checked);
+		});
+		$b.on("change", "tbody input[type=checkbox]", (e) => this.toggle(cint(e.target.dataset.i), e.target.checked));
+		$b.on("input change", "tbody [data-f]", (e) => {
+			const row = this.rows[cint(e.target.dataset.i)];
+			row[e.target.dataset.f] = e.target.value;
+			$(e.target).toggleClass("empty", !e.target.value);
+		});
+		$b.on("change", "thead input[type=checkbox]", (e) => this.select_all(e.target.checked));
+
 		this.dialog.show();
 	}
 
-	filters() {
-		const v = this.dialog.get_values(true) || {};
-		return {
-			student_status: v.student_status, program: v.program, date_from: v.date_from, date_to: v.date_to,
-			search: v.search, only_pending: v.only_pending ? 1 : 0, without_date: v.without_date ? 1 : 0,
-		};
-	}
-
 	load() {
-		this.$table.html(`<div class="text-muted p-3">${__("Buscando…")}</div>`);
-		frappe.call({
-			method: "edtools_core.degrees_tool.get_candidates",
-			args: this.filters(),
-		}).then((r) => {
+		this.$b.find(".gg-wrap").html(`<div class="gg-empty">${__("Buscando…")}</div>`);
+		frappe.call({ method: "edtools_core.degrees_tool.get_candidates", args: this.state }).then((r) => {
 			const data = r.message || {};
 			this.truncated = data.truncated;
 			this.rows = (data.rows || []).map((row) => ({
@@ -89,86 +197,94 @@ class GenerarGrados {
 
 	render() {
 		const esc = frappe.utils.escape_html;
+		const $wrap = this.$b.find(".gg-wrap");
 		if (!this.rows.length) {
-			this.$table.html(`<div class="text-muted p-3">${__("No hay estudiantes con estos filtros.")}</div>`);
-			this.update_count();
-			return;
+			$wrap.html(`<div class="gg-empty">${__("No hay estudiantes con estos filtros.")}</div>`);
+			return this.update();
 		}
+		const today = frappe.datetime.get_today();
 		const body = this.rows.map((r, i) => {
 			const done = !!r.grado;
-			return `<tr class="${done ? "text-muted" : ""}">
-				<td><input type="checkbox" data-i="${i}" data-f="checked" ${r.checked ? "checked" : ""} ${done ? "disabled" : ""}></td>
-				<td><a href="/app/student/${encodeURIComponent(r.student)}" target="_blank">${esc(r.student_name || r.student)}</a>
-					<div class="small text-muted">${esc(r.student)} · ${esc(r.student_status || "")}</div></td>
-				<td class="small">${esc(r.program)}</td>
-				<td><input class="form-control input-xs" data-i="${i}" data-f="degree_title" value="${esc(r.degree_title)}" placeholder="${__("Título")}" ${done ? "disabled" : ""}></td>
-				<td><select class="form-control input-xs" data-i="${i}" data-f="level" ${done ? "disabled" : ""}>
-					${["", "AS", "BS", "MS"].map((l) => `<option ${l === r.level ? "selected" : ""}>${l}</option>`).join("")}</select></td>
-				<td><input type="date" class="form-control input-xs" data-i="${i}" data-f="conferral_date" value="${esc(r.conferral_date || "")}" max="${frappe.datetime.get_today()}" ${done ? "disabled" : ""}></td>
-				<td class="small">${done ? `<a href="/app/grado/${encodeURIComponent(r.grado)}" target="_blank">${__("Ya tiene grado")}</a>` : ""}</td>
+			const dis = done ? "disabled" : "";
+			return `<tr data-i="${i}" class="${done ? "done" : ""} ${r.checked ? "sel" : ""}">
+				<td><input type="checkbox" data-i="${i}" ${r.checked ? "checked" : ""} ${dis}></td>
+				<td><div class="gg-name">${esc(r.student_name || r.student)}</div>
+					<div class="gg-sub"><a href="/app/student/${encodeURIComponent(r.student)}" target="_blank">${esc(r.student)}</a>
+					<span class="gg-pill ${esc(r.student_status || "")}">${esc(__(r.student_status || "—"))}</span></div></td>
+				<td class="gg-prog">${esc(r.program)}</td>
+				<td>${done
+					? `<a href="/app/grado/${encodeURIComponent(r.grado)}" target="_blank">${__("Ya tiene grado")}</a>`
+					: `<input class="gg-input ${r.degree_title ? "" : "empty"}" data-i="${i}" data-f="degree_title" value="${esc(r.degree_title)}" placeholder="${__("Título otorgado")}">`}</td>
+				<td><select class="gg-input ${r.level ? "" : "empty"}" data-i="${i}" data-f="level" ${dis}>
+					${["", "AS", "BS", "MS"].map((l) => `<option value="${l}" ${l === r.level ? "selected" : ""}>${l || "—"}</option>`).join("")}</select></td>
+				<td><input type="date" class="gg-input ${r.conferral_date ? "" : "empty"}" data-i="${i}" data-f="conferral_date" value="${esc(r.conferral_date || "")}" max="${today}" ${dis}></td>
 			</tr>`;
 		}).join("");
-		this.$table.html(`
-			<div class="small text-muted mb-2"><span class="gg-count"></span>${this.truncated ? " · " + __("Se muestran los primeros 1000; usa los filtros.") : ""}</div>
-			<div style="max-height: 420px; overflow: auto; border: 1px solid var(--border-color); border-radius: 8px;">
-			<table class="table table-sm mb-0" style="font-size: 13px;">
-				<thead style="position: sticky; top: 0; background: var(--fg-color); z-index: 1;"><tr>
-					<th style="width: 28px;"><input type="checkbox" class="gg-all" title="${__("Seleccionar todos")}"></th>
-					<th>${__("Estudiante")}</th><th>${__("Programa")}</th><th style="min-width: 220px;">${__("Título otorgado")}</th>
-					<th style="width: 70px;">${__("Nivel")}</th><th style="width: 150px;">${__("Fecha de otorgamiento")}</th><th></th>
-				</tr></thead>
-				<tbody>${body}</tbody>
-			</table></div>`);
-		this.$table.find(".gg-all").on("change", (e) => {
-			const on = e.target.checked;
-			this.rows.forEach((r) => { if (!r.grado) r.checked = on; });
-			this.$table.find('input[data-f="checked"]:not(:disabled)').prop("checked", on);
-			this.update_count();
-		});
-		this.update_count();
+		$wrap.html(`<table class="gg-table">
+			<colgroup><col style="width: 40px"><col style="width: 25%"><col style="width: 21%"><col><col style="width: 74px"><col style="width: 150px"></colgroup>
+			<thead><tr><th><input type="checkbox" title="${__("Seleccionar todos")}"></th><th>${__("Estudiante")}</th><th>${__("Programa")}</th>
+				<th>${__("Título otorgado")}</th><th>${__("Nivel")}</th><th>${__("Fecha de otorgamiento")}</th></tr></thead>
+			<tbody>${body}</tbody></table>`);
+		this.update();
 	}
 
-	on_input(e) {
-		const el = e.target;
-		if (el.dataset.i === undefined) return;
-		const row = this.rows[cint(el.dataset.i)];
-		row[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value;
-		this.update_count();
+	toggle(i, on) {
+		const r = this.rows[i];
+		if (r.grado) return;
+		r.checked = on;
+		const $tr = this.$b.find(`tbody tr[data-i="${i}"]`).toggleClass("sel", on).removeClass("missing");
+		$tr.find("input[type=checkbox]").prop("checked", on);
+		this.update();
+	}
+
+	select_all(on) {
+		this.rows.forEach((r, i) => { if (!r.grado) r.checked = on; });
+		this.render();
 	}
 
 	selected() {
 		return this.rows.filter((r) => r.checked && !r.grado);
 	}
 
-	update_count() {
+	update() {
 		const n = this.selected().length;
-		this.$table.find(".gg-count").text(__("{0} estudiantes · {1} seleccionados", [this.rows.length, n]));
+		const pending = this.rows.filter((r) => !r.grado).length;
+		this.$b.find(".gg-count").html(
+			__("{0} estudiantes · {1} seleccionados", [`<b>${this.rows.length}</b>`, `<b>${n}</b>`]) +
+			(this.truncated ? ` · ${__("se muestran los primeros 1000, usa los filtros")}` : "")
+		);
+		this.$b.find("thead input[type=checkbox]").prop("checked", pending > 0 && n === pending).prop("indeterminate", n > 0 && n < pending);
+		this.$b.find(".gg-bulk").attr("data-n", n);
+		this.$b.find(".gg-bulk-ttl").text(n ? __("Aplicar a {0} seleccionados:", [n]) : __("Selecciona estudiantes para aplicarles fecha o título:"));
 		this.dialog.set_primary_action(n ? __("Crear {0} grados", [n]) : __("Crear grados"), () => this.create());
 	}
 
 	apply(field, value) {
 		const sel = this.selected();
-		if (!sel.length) return frappe.msgprint(__("Primero marca los estudiantes."));
-		if (!value) return frappe.msgprint(__("Indica el valor a aplicar."));
+		if (!sel.length) return;
+		if (!value) return frappe.show_alert({ message: __("Escribe primero el valor a aplicar."), indicator: "orange" });
 		sel.forEach((r) => { r[field] = value; });
 		this.render();
+		frappe.show_alert({ message: __("Aplicado a {0} estudiantes.", [sel.length]), indicator: "green" });
 	}
 
 	create() {
 		const sel = this.selected();
-		if (!sel.length) return frappe.msgprint(__("Marca al menos un estudiante."));
+		if (!sel.length) return frappe.show_alert({ message: __("Marca al menos un estudiante."), indicator: "orange" });
 		const missing = sel.filter((r) => !r.conferral_date || !(r.degree_title || "").trim());
 		if (missing.length) {
-			return frappe.msgprint({
-				title: __("Faltan datos"),
-				indicator: "orange",
-				message: __("{0} de los seleccionados no tienen fecha de otorgamiento o título. Complétalos o usa «Aplicar a los seleccionados».", [missing.length]),
-			});
+			this.rows.forEach((r, i) => this.$b.find(`tbody tr[data-i="${i}"]`).toggleClass("missing", missing.includes(r)));
+			const first = this.$b.find("tbody tr.missing").get(0);
+			if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+			return frappe.show_alert({
+				message: __("{0} seleccionados no tienen fecha de otorgamiento o título (marcados en rojo).", [missing.length]),
+				indicator: "red",
+			}, 6);
 		}
-		const numbered = this.dialog.get_value("assign_diploma_number");
+		const numbered = this.$b.find('[data-opt="assign_diploma_number"]').is(":checked");
 		frappe.confirm(
 			__("Se crearán {0} grados {1}. El código de verificación y la fecha no se pueden cambiar después. ¿Continuar?", [
-				sel.length, numbered ? __("con número de diploma") : __("sin número de diploma"),
+				`<b>${sel.length}</b>`, numbered ? __("con número de diploma") : __("sin número de diploma"),
 			]),
 			() => {
 				frappe.call({
@@ -179,7 +295,7 @@ class GenerarGrados {
 							degree_title: r.degree_title, level: r.level, conferral_date: r.conferral_date,
 						})),
 						assign_diploma_number: numbered ? 1 : 0,
-						save_program_titles: this.dialog.get_value("save_program_titles") ? 1 : 0,
+						save_program_titles: this.$b.find('[data-opt="save_program_titles"]').is(":checked") ? 1 : 0,
 					},
 					freeze: true,
 					freeze_message: __("Creando grados…"),

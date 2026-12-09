@@ -30,13 +30,17 @@ def get_candidates(
 	_check_permission()
 	has_date = frappe.get_meta("Student").has_field("graduation_date")
 
-	filters = {}
+	filters, or_filters = {}, None
 	if student_status and student_status != "Todos":
 		filters["student_status"] = student_status
-	if search:
-		filters["student_name"] = ("like", f"%{search.strip()}%")
+	if search and search.strip():
+		like = f"%{search.strip()}%"
+		or_filters = [["student_name", "like", like], ["name", "like", like]]
 	fields = ["name", "student_name", "student_status"] + (["graduation_date"] if has_date else [])
-	students = {s.name: s for s in frappe.get_all("Student", filters=filters, fields=fields, limit_page_length=0)}
+	students = {
+		s.name: s
+		for s in frappe.get_all("Student", filters=filters, or_filters=or_filters, fields=fields, limit_page_length=0)
+	}
 	if not students:
 		return {"rows": [], "truncated": False}
 
@@ -132,7 +136,7 @@ def create_grados(rows, assign_diploma_number=0, save_program_titles=1):
 			)
 			doc.insert()
 			if cint(save_program_titles) and row.program not in titles_saved and not degrees.degree_title_for_program(row.program):
-				frappe.db.set_value("Program", row.program, "degree_title", title)
+				frappe.db.set_value("Program", row.program, "program_abbreviation", title)
 				titles_saved.add(row.program)
 			frappe.db.commit()
 			result.update(ok=True, grado=doc.name, code=doc.verification_code, diploma_number=doc.diploma_number)

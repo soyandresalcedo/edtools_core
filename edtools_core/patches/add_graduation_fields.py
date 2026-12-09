@@ -1,8 +1,8 @@
 # Copyright (c) 2026, EdTools and contributors
 """Campos para Grados:
 - Student.graduation_date: fecha de grado; se exige al pasar el estado a Graduated.
-- Program.degree_title / degree_level: título que otorga el programa y su nivel (AS/BS/MS),
-  para que los Grados se llenen solos."""
+- Program.degree_level: nivel (AS/BS/MS) cuando no se deduce del nombre ni de la abreviación.
+  El título que otorga el programa es su «Program Abbreviation»."""
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -24,19 +24,12 @@ def execute():
 			],
 			"Program": [
 				{
-					"fieldname": "degree_title",
-					"fieldtype": "Data",
-					"label": "Título que otorga",
-					"insert_after": "program_abbreviation",
-					"description": "Ej.: Master of Science in Marketing. Se usa en los Grados y en la constancia.",
-				},
-				{
 					"fieldname": "degree_level",
 					"fieldtype": "Select",
 					"label": "Nivel del título",
 					"options": "\nAS\nBS\nMS",
-					"insert_after": "degree_title",
-					"description": "Solo si el nombre del programa no empieza por (AS), (BS) o (MS).",
+					"insert_after": "program_abbreviation",
+					"description": "Solo si el nivel no se deduce del nombre ni de la abreviación (Master/Bachelor/Associate).",
 				},
 			],
 		},

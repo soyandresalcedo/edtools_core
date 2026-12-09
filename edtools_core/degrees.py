@@ -58,31 +58,52 @@ def normalize_code(value: str | None) -> str:
 	return f"{prefix}-{raw[:4]}-{raw[4:]}"
 
 
-def level_from_program(program: str | None) -> str | None:
-	"""Nivel del programa: el campo «Nivel del título» del Programa o, si está vacío, el prefijo
-	del nombre: «(MS) International Business Administration» → MS."""
-	if program and frappe.db and hasattr(frappe.db, "get_value"):
-		try:
-			level = frappe.db.get_value("Program", program, "degree_level")
-		except Exception:
-			level = None
-		if level in LEVELS:
-			return level
-	name = (program or "").strip().upper()
+LEVEL_KEYWORDS = (
+	("MS", ("MASTER", "MAESTR", "M.S.", "MBA")),
+	("BS", ("BACHELOR", "LICENCIA", "B.S.")),
+	("AS", ("ASSOCIATE", "ASOCIAD", "A.S.")),
+)
+
+
+def _program_fields(program):
+	try:
+		return frappe.db.get_value("Program", program, ["program_abbreviation", "degree_level"], as_dict=True) or {}
+	except Exception:
+		return {}
+
+
+def level_from_text(text: str | None) -> str | None:
+	"""«(MS) International…» o «Master of Science in…» → MS."""
+	name = (text or "").strip().upper()
 	for level in LEVELS:
 		if name.startswith(f"({level})") or name.startswith(f"{level} "):
+			return level
+	for level, words in LEVEL_KEYWORDS:
+		if any(w in name for w in words):
 			return level
 	return None
 
 
-def degree_title_for_program(program: str | None) -> str | None:
-	"""Título que otorga el programa (campo «Título que otorga» del Programa)."""
+def level_from_program(program: str | None) -> str | None:
+	"""Nivel del programa: prefijo del nombre, luego el título (abreviación del programa) y por
+	último el campo «Nivel del título» del Programa."""
 	if not program:
 		return None
-	try:
-		return (frappe.db.get_value("Program", program, "degree_title") or "").strip() or None
-	except Exception:
+	level = level_from_text(program)
+	if level:
+		return level
+	fields = _program_fields(program) if frappe.db and hasattr(frappe.db, "get_value") else {}
+	return level_from_text(fields.get("program_abbreviation")) or (
+		fields.get("degree_level") if fields.get("degree_level") in LEVELS else None
+	)
+
+
+def degree_title_for_program(program: str | None) -> str | None:
+	"""El título que otorga el programa es su «Program Abbreviation»
+	(p. ej. «Master of Science in International Business Administration»)."""
+	if not program:
 		return None
+	return (_program_fields(program).get("program_abbreviation") or "").strip() or None
 
 
 def verification_url(code: str, source: str | None = None) -> str:

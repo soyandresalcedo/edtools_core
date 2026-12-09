@@ -5,11 +5,11 @@ const CERT_FORMAT = "Constancia de Grado";
 frappe.ui.form.on("Grado", {
 	async program(frm) {
 		if (!frm.doc.program) return;
-		const { message: p } = await frappe.db.get_value("Program", frm.doc.program, ["degree_title", "degree_level"]);
-		const m = frm.doc.program.toUpperCase().match(/^\((AS|BS|MS)\)/);
-		const level = (p && p.degree_level) || (m && m[1]);
+		const { message: p } = await frappe.db.get_value("Program", frm.doc.program, ["program_abbreviation", "degree_level"]);
+		const title = ((p && p.program_abbreviation) || "").trim();
+		const level = edtools_level_from_text(frm.doc.program) || edtools_level_from_text(title) || (p && p.degree_level) || "";
 		if (level && !frm.doc.level) frm.set_value("level", level);
-		if (p && p.degree_title && !frm.doc.degree_title) frm.set_value("degree_title", p.degree_title);
+		if (title && !frm.doc.degree_title) frm.set_value("degree_title", title);
 	},
 
 	student(frm) {
@@ -75,4 +75,14 @@ function revoke(frm) {
 	});
 	d.get_primary_btn().removeClass("btn-primary").addClass("btn-danger");
 	d.show();
+}
+
+function edtools_level_from_text(text) {
+	const t = (text || "").trim().toUpperCase();
+	const m = t.match(/^\(?(AS|BS|MS)[) ]/);
+	if (m) return m[1];
+	if (/MASTER|MAESTR|MBA/.test(t)) return "MS";
+	if (/BACHELOR|LICENCIA/.test(t)) return "BS";
+	if (/ASSOCIATE|ASOCIAD/.test(t)) return "AS";
+	return null;
 }
