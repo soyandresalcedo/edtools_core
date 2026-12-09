@@ -17,7 +17,9 @@ frappe.listview_settings["Grado"] = {
 
 const GG_STYLE = `
 .gg { --gg-r: 8px; font-size: 13px; }
-.gg-filters { display: grid; grid-template-columns: auto minmax(220px, 1.3fr) minmax(250px, 1fr) minmax(200px, 1fr); gap: 12px; align-items: end; }
+.gg-filters { position: relative; z-index: 6; display: grid; grid-template-columns: auto minmax(200px, 1.2fr) minmax(290px, 1.1fr) minmax(200px, 1fr); gap: 14px 24px; align-items: end; }
+.gg-filters > div { min-width: 0; }
+.gg-program .awesomplete > ul { z-index: 30; max-height: 260px; overflow-y: auto; }
 .gg-label { display: block; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px; }
 .gg-seg { display: inline-flex; background: var(--control-bg); border-radius: var(--gg-r); padding: 3px; gap: 2px; }
 .gg-seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
@@ -25,7 +27,8 @@ const GG_STYLE = `
 .gg-program .frappe-control { margin: 0; }
 .gg-program .form-group { margin-bottom: 0; }
 .gg-program .control-label, .gg-program .help-box { display: none; }
-.gg-range { display: flex; align-items: center; gap: 6px; }
+.gg-range { display: flex; align-items: center; gap: 8px; }
+.gg-range .gg-input { flex: 1 1 0; min-width: 0; }
 .gg-range span { color: var(--text-muted); }
 .gg-input { width: 100%; height: 30px; padding: 4px 10px; border: 1px solid transparent; border-radius: var(--gg-r); background: var(--control-bg); color: var(--text-color); font-size: 13px; outline: none; }
 .gg-input:focus { border-color: var(--primary); background: var(--fg-color); box-shadow: 0 0 0 2px var(--bg-blue, rgba(46,125,229,.15)); }
@@ -35,7 +38,7 @@ const GG_STYLE = `
 .gg-search { position: relative; }
 .gg-search svg { position: absolute; left: 9px; top: 8px; width: 14px; height: 14px; color: var(--text-light); }
 .gg-search .gg-input { padding-left: 30px; }
-.gg-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.gg-chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .gg-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-color); border-radius: 999px; padding: 4px 12px; background: var(--fg-color); color: var(--text-muted); cursor: pointer; user-select: none; }
 .gg-chip.on { border-color: var(--primary); color: var(--primary); background: var(--bg-blue, rgba(46,125,229,.08)); }
 .gg-chip .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; }
@@ -45,7 +48,7 @@ const GG_STYLE = `
 .gg-count b { color: var(--text-color); }
 .gg-link { border: 0; background: none; color: var(--primary); padding: 0; font-weight: 500; }
 .gg-link + .gg-link { margin-left: 14px; }
-.gg-wrap { border: 1px solid var(--border-color); border-radius: 10px; overflow: auto; max-height: min(50vh, 480px); }
+.gg-wrap { position: relative; z-index: 0; border: 1px solid var(--border-color); border-radius: 10px; overflow: auto; max-height: min(50vh, 480px); }
 .gg-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .gg-table th { position: sticky; top: 0; z-index: 2; background: var(--subtle-fg, var(--control-bg)); color: var(--text-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border-color); }
 .gg-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-color); vertical-align: middle; }
@@ -85,7 +88,8 @@ const GG_STYLE = `
 .gg-note { color: var(--text-light); }
 .gg-table tbody tr.err { opacity: 1; }
 .gg-table tbody tr.err td { background: rgba(229, 62, 62, .04); }
-@media (max-width: 900px) { .gg-filters, .gg-opts { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .gg-filters { grid-template-columns: auto 1fr; } }
+@media (max-width: 700px) { .gg-filters, .gg-opts { grid-template-columns: 1fr; } }
 `;
 
 class GenerarGrados {
