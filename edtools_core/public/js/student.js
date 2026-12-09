@@ -16,7 +16,16 @@ frappe.ui.form.on('Student', {
 		show_disabled_alert(frm);
 	},
 
+	onload: function(frm) {
+		frm._saved_status = frm.doc.student_status;
+	},
+
+	after_save: function(frm) {
+		frm._saved_status = frm.doc.student_status;
+	},
+
 	student_status: function(frm) {
+		ask_graduation_date(frm);
 		// Alert when changing to non-Active status
 		if (frm.doc.student_status && frm.doc.student_status !== 'Active') {
 			frappe.show_alert({
@@ -96,4 +105,37 @@ function get_status_message(status) {
 		'Inactive': 'Student is inactive ({0}). Cannot enroll in programs.'
 	};
 	return messages[status] || 'Student status is {0}. Cannot enroll in programs.';
+}
+
+/**
+ * Al pasar a Graduated se pide la fecha de grado (la usan los Grados y la constancia).
+ * Si se cancela, el estado vuelve al anterior.
+ */
+function ask_graduation_date(frm) {
+	if (frm.doc.student_status !== 'Graduated' || frm.doc.graduation_date) return;
+	if (!frappe.meta.has_field('Student', 'graduation_date')) return;
+	if (frm._saved_status === 'Graduated') return;
+	let confirmed = false;
+	const d = new frappe.ui.Dialog({
+		title: __('Fecha de grado'),
+		fields: [{
+			fieldtype: 'Date', fieldname: 'graduation_date', label: __('Fecha de grado'), reqd: 1,
+			default: frappe.datetime.get_today(),
+			description: __('Es la fecha oficial de otorgamiento que aparecerá en la verificación del grado.')
+		}],
+		primary_action_label: __('Aceptar'),
+		primary_action(values) {
+			if (values.graduation_date > frappe.datetime.get_today()) {
+				frappe.msgprint(__('La fecha de grado no puede ser futura.'));
+				return;
+			}
+			confirmed = true;
+			frm.set_value('graduation_date', values.graduation_date);
+			d.hide();
+		}
+	});
+	d.onhide = () => {
+		if (!confirmed) frm.set_value('student_status', frm._saved_status || 'Active');
+	};
+	d.show();
 }

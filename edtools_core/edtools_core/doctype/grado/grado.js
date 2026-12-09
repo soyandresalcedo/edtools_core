@@ -3,9 +3,20 @@
 const CERT_FORMAT = "Constancia de Grado";
 
 frappe.ui.form.on("Grado", {
-	program(frm) {
-		const m = (frm.doc.program || "").toUpperCase().match(/^\((AS|BS|MS)\)/);
-		if (m && !frm.doc.level) frm.set_value("level", m[1]);
+	async program(frm) {
+		if (!frm.doc.program) return;
+		const { message: p } = await frappe.db.get_value("Program", frm.doc.program, ["degree_title", "degree_level"]);
+		const m = frm.doc.program.toUpperCase().match(/^\((AS|BS|MS)\)/);
+		const level = (p && p.degree_level) || (m && m[1]);
+		if (level && !frm.doc.level) frm.set_value("level", level);
+		if (p && p.degree_title && !frm.doc.degree_title) frm.set_value("degree_title", p.degree_title);
+	},
+
+	student(frm) {
+		if (!frm.doc.student || frm.doc.conferral_date) return;
+		frappe.db.get_value("Student", frm.doc.student, "graduation_date").then(({ message }) => {
+			if (message && message.graduation_date && !frm.doc.conferral_date) frm.set_value("conferral_date", message.graduation_date);
+		});
 	},
 
 	refresh(frm) {

@@ -2,7 +2,8 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.utils import today
+from frappe import _
+from frappe.utils import getdate, today
 
 
 def track_status_change(doc, method=None):
@@ -25,6 +26,8 @@ def track_status_change(doc, method=None):
 		This function is called automatically via doc_events hooks in hooks.py:
 		- Student: before_save event
 	"""
+	_require_graduation_date(doc)
+
 	if doc.is_new():
 		frappe.flags.student_old_status_before_save = None
 		# New student document
@@ -59,3 +62,20 @@ def track_status_change(doc, method=None):
 				f"Student status changed from <strong>{old_status}</strong> to "
 				f"<strong>{doc.student_status}</strong>",
 			)
+
+
+def _require_graduation_date(doc):
+	"""Al pasar a Graduated hay que indicar la fecha de grado (la usan los Grados y la constancia).
+	Solo se exige en el cambio de estado, para no bloquear la edición de graduados antiguos."""
+	if not doc.meta.has_field("graduation_date"):
+		return
+	if doc.get("graduation_date") and getdate(doc.graduation_date) > getdate(today()):
+		frappe.throw(_("La fecha de grado no puede ser futura."))
+	if doc.student_status != "Graduated" or doc.get("graduation_date"):
+		return
+	old_status = None if doc.is_new() else frappe.db.get_value("Student", doc.name, "student_status")
+	if old_status != "Graduated":
+		frappe.throw(
+			_("Indica la fecha de grado para cambiar el estado a Graduated."),
+			title=_("Falta la fecha de grado"),
+		)

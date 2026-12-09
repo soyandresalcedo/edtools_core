@@ -59,12 +59,30 @@ def normalize_code(value: str | None) -> str:
 
 
 def level_from_program(program: str | None) -> str | None:
-	"""«(MS) International Business Administration» → MS."""
+	"""Nivel del programa: el campo «Nivel del título» del Programa o, si está vacío, el prefijo
+	del nombre: «(MS) International Business Administration» → MS."""
+	if program and frappe.db and hasattr(frappe.db, "get_value"):
+		try:
+			level = frappe.db.get_value("Program", program, "degree_level")
+		except Exception:
+			level = None
+		if level in LEVELS:
+			return level
 	name = (program or "").strip().upper()
 	for level in LEVELS:
 		if name.startswith(f"({level})") or name.startswith(f"{level} "):
 			return level
 	return None
+
+
+def degree_title_for_program(program: str | None) -> str | None:
+	"""Título que otorga el programa (campo «Título que otorga» del Programa)."""
+	if not program:
+		return None
+	try:
+		return (frappe.db.get_value("Program", program, "degree_title") or "").strip() or None
+	except Exception:
+		return None
 
 
 def verification_url(code: str, source: str | None = None) -> str:

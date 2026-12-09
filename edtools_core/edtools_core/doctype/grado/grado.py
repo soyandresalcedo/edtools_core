@@ -19,6 +19,8 @@ class Grado(Document):
 		return degrees.verification_url(self.verification_code) if self.verification_code else None
 
 	def before_validate(self):
+		if not self.degree_title:
+			self.degree_title = degrees.degree_title_for_program(self.program)
 		if not self.level:
 			self.level = degrees.level_from_program(self.program)
 		if self.student and not self.program_enrollment and self.program:
@@ -125,5 +127,15 @@ class Grado(Document):
 	def _mark_student_graduated(self):
 		if not frappe.get_meta("Student").has_field("student_status"):
 			return
-		if frappe.db.get_value("Student", self.student, "student_status") != "Graduated":
-			frappe.db.set_value("Student", self.student, "student_status", "Graduated")
+		meta = frappe.get_meta("Student")
+		has_date = meta.has_field("graduation_date")
+		fields = ["student_status", "graduation_date"] if has_date else ["student_status"]
+		current = frappe.db.get_value("Student", self.student, fields, as_dict=True)
+		changes = {}
+		if current.student_status != "Graduated":
+			changes["student_status"] = "Graduated"
+			changes["status_change_date"] = today()
+		if has_date and not current.get("graduation_date") and self.conferral_date:
+			changes["graduation_date"] = self.conferral_date
+		if changes:
+			frappe.db.set_value("Student", self.student, changes)
