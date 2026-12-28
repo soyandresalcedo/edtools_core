@@ -17,8 +17,13 @@ frappe.ui.form.on("Course Enrollment Import", {
 
 	refresh: function (frm) {
 		frm.disable_save();
+		frm.fields_dict.excel_file.df.options = {
+			make_attachments_public: false,
+			allow_toggle_private: false,
+			restrictions: { allowed_file_types: [".xlsx", ".csv"] },
+		};
 		frm.set_df_property("excel_file", "description", __(
-			"ID, SEMESTER, COURSE. Opcionales: ENROLLMENT DATE y GROUP. Cada GROUP crea o reutiliza un aula independiente (ej. Mass Media, Marketing, 1). Vacío conserva el aula habitual."
+			"Adjunta un archivo privado XLSX o CSV. ID, SEMESTER, COURSE. Opcionales: ENROLLMENT DATE y GROUP. Cada GROUP crea o reutiliza un aula independiente (ej. Mass Media, Marketing, 1). Vacío conserva el aula habitual."
 		));
 		frm.page.clear_user_actions();
 		frm.dashboard.clear_headline();
@@ -53,6 +58,7 @@ function cei_watch(frm) {
 			frm.dashboard.clear_headline();
 			if (frm.__cei_active) {
 				frm.__cei_active = false;
+				frm.__cei_progress = null;
 				if (frm.__cei_dialog) frm.__cei_dialog.hide();
 				frm.__cei_dialog = null;
 				frm.reload_doc();
@@ -72,7 +78,8 @@ function cei_watch(frm) {
 		}
 		frm.dashboard.set_headline_alert(cei_status_text(frm), "orange");
 		const d = frm.__cei_dialog;
-		if (d && !d.__has_progress) d.$wrapper.find(".progress-message").text(cei_status_text(frm));
+		if (state.progress) cei_render_progress(frm, state.progress);
+		else if (d && !d.__has_progress) d.$wrapper.find(".progress-message").text(cei_status_text(frm));
 		frm.__cei_timer = setTimeout(check, 3000);
 	}
 	check();
@@ -120,6 +127,7 @@ function cei_add_actions(frm) {
 				}
 				frm.call({
 					method: "process_import",
+					args: { revision: preview.revision },
 					doc: frm.doc,
 					freeze: true,
 					freeze_message: __("Poniendo la importación en cola..."),
@@ -152,28 +160,30 @@ function cei_add_actions(frm) {
 	});
 }
 
+function cei_render_progress(frm, data) {
+	if (!data || !frm.__cei_active) return;
+	if (frm.__cei_progress && data.current < frm.__cei_progress.current) return;
+	frm.__cei_progress = data;
+	const d = frm.__cei_dialog;
+	if (!d || !d.$wrapper) return;
+	d.__has_progress = true;
+	d.$wrapper.find(".progress-bar").css("width", data.progress + "%");
+	d.$wrapper.find(".progress-message").text(data.message || "");
+	d.$wrapper.find(".progress-count").text(__("{0} de {1}", [data.current, data.total]));
+}
+
 // Un solo par de listeners por formulario, aunque se refresque varias veces.
 function cei_bind_realtime(frm) {
 	if (frm.__cei_bound) return;
 	frm.__cei_bound = true;
 
-	frappe.realtime.on(CEI_EVENT_PROGRESS, function (data) {
-		const d = frm.__cei_dialog;
-		if (!d || !d.$wrapper) return;
-		const pct = data && data.progress != null ? data.progress : 0;
-		d.__has_progress = true;
-		d.$wrapper.find(".progress-bar").css("width", pct + "%");
-		d.$wrapper.find(".progress-message").text((data && data.message) || "");
-		if (data && data.total) {
-			d.$wrapper.find(".progress-count").text(__("{0} de {1}", [data.current, data.total]));
-		}
-	});
+	frappe.realtime.on(CEI_EVENT_PROGRESS, data => cei_render_progress(frm, data));
 
 	frappe.realtime.on(CEI_EVENT_DONE, function (data) {
 		if (!frm.__cei_active || window.cur_frm !== frm || frappe.get_route()[1] !== frm.doctype) return;
 		if (data && data.message) {
 			frappe.msgprint({
-				message: data.message,
+				message: frappe.utils.escape_html(data.message),
 				indicator: data.ok ? "green" : "orange",
 				title: __("Resultado"),
 			});
@@ -210,5 +220,6 @@ function cei_open_progress(frm) {
 			"</p>"
 	);
 	frm.__cei_dialog = d;
+	cei_render_progress(frm, frm.__cei_progress);
 	d.show();
 }

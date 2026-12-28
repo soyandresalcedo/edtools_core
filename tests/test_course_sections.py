@@ -17,7 +17,9 @@ def app(monkeypatch):
 	frappe = MagicMock()
 	frappe._ = lambda text: text
 	frappe.utils.getdate = lambda d: d
-	frappe.throw.side_effect = ValueError
+	def throw(message):
+		raise ValueError(message)
+	frappe.throw.side_effect = throw
 	with patch.dict(sys.modules, {"frappe": frappe, "frappe.utils": frappe.utils}):
 		from edtools_core import course_enrollment_import as importer
 		from edtools_core import course_enrollment_moodle as prep
@@ -173,3 +175,98 @@ def test_manual_group(app):
 	tool.course = "Other"
 	with pytest.raises(ValueError):
 		app.sections.manual_group(tool)
+
+
+def test_progress_counts_repeated_rows_and_does_not_identify_students(app, tmp_path):
+	path = tmp_path / "repeat.csv"
+	path.write_text("ID,SEMESTER,COURSE,GROUP\n12345,202701,ACG250,A\n12345,202701,ACG250,a")
+	events = []
+	result = app.run(str(path), progress_callback=lambda *args: events.append(args))
+	assert result["summary"]["duplicates"] == 1
+	assert app.enrol.call_count == 1
+	assert events[-1][:2] == (2, 2)
+	assert [e[0] for e in events] == sorted(e[0] for e in events)
+	assert all("12345" not in e[2] for e in events)
+
+
+def test_invalid_workbook(app, tmp_path):
+	path = tmp_path / "broken.xlsx"
+	path.write_bytes(b"not a workbook")
+	assert app.run(str(path))["summary"]["rows_with_errors"] == 1
+	assert not app.rooms
+
+
+def test_moodle_confirmation(app):
+	app.moodle._moodle_post.side_effect = [
+		{"exception": "error", "message": "User cannot be enrolled"},
+		{"exception": "error", "message": "Already enrolled"}, [{"id": 5}],
+		None,
+	]
+	with pytest.raises(ValueError):
+		app.moodle.enrol_user_in_course(5, 1)
+	assert app.moodle.enrol_user_in_course(5, 1) == {"already_enrolled": True}
+	assert app.moodle.enrol_user_in_course(5, 1) == {"enrolled": True}
+
+
+def test_staging_transport(monkeypatch):
+	with patch.dict(sys.modules, {"frappe": MagicMock()}):
+		from edtools_core import moodle_integration as mi
+		monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+		monkeypatch.setenv("MOODLE_URL", "https://example.org/webservice/rest/server.php")
+		monkeypatch.setenv("MOODLE_TOKEN", "test-placeholder")
+		with patch.object(mi.requests, "post") as post:
+			with pytest.raises(ValueError):
+				mi._moodle_post("test")
+			post.assert_not_called()
+			monkeypatch.setenv("MOODLE_URL", "https://data.ced.com.co/webservice/rest/server.php")
+			post.return_value.status_code = 302
+			with pytest.raises(RuntimeError, match="HTTP 302"):
+				mi._moodle_post("test")
+			assert post.call_args.kwargs["allow_redirects"] is False
+			post.return_value.status_code = 200
+			post.return_value.json.return_value = {"courses": []}
+			assert mi._moodle_post("test") == {"courses": []}
+
+
+@pytest.fixture
+def controller(app, monkeypatch):
+	frappe = app.frappe
+	frappe.whitelist.return_value = lambda fn: fn
+	frappe.model.document.Document = object
+	with patch.dict(sys.modules, {
+		"frappe.model": frappe.model,
+		"frappe.model.document": frappe.model.document,
+	}):
+		from edtools_core.edtools_core.doctype.course_enrollment_import import course_enrollment_import
+		monkeypatch.setattr(course_enrollment_import, "frappe", frappe)
+		yield course_enrollment_import
+
+
+def test_file_revision_and_permissions(controller, app, tmp_path):
+	f = app.frappe
+	f.get_site_path.return_value = str(tmp_path)
+	path = tmp_path / "enroll.csv"
+	path.write_text("ID,SEMESTER,COURSE\n1,202701,ACG250")
+	file = MagicMock()
+	file.get_full_path.return_value = str(path)
+	f.get_doc.side_effect = None
+	f.get_doc.return_value = file
+	url = "/private/files/enroll.csv"
+	_, revision = controller._checked_file(url)
+	f.has_permission.assert_called_with(controller.DOCTYPE, "write", throw=True)
+	file.check_permission.assert_called_once_with("read")
+	assert controller._checked_file(url, revision)[0] == str(path)
+	path.write_text("ID,SEMESTER,COURSE\n2,202701,ACG250")
+	with pytest.raises(ValueError, match="contenido cambió"):
+		controller._checked_file(url, revision)
+	with pytest.raises(ValueError, match="privado"):
+		controller._checked_file("/files/enroll.csv")
+
+
+def test_lost_notification_and_error_rendering(controller, app):
+	app.frappe.publish_realtime.side_effect = ConnectionError()
+	controller._notify("done", {}, "test")
+	app.frappe.logger().warning.assert_called_once()
+	err = [{"row": 2, "message": "Course A & B"}]
+	summary, errors = controller.build_results_html({"validation_errors": err, "errors": err})
+	assert "A &amp; B" in summary and "A &amp; B" in errors

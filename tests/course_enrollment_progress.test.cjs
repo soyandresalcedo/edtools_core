@@ -64,3 +64,13 @@ test("trabajo terminado antes de abrir el diálogo: recarga una sola vez", async
 	assert.equal(t.frm.reloads, 1);
 	assert.equal(t.timers.size, 0);
 });
+
+test("la cola restaura el avance al reabrir el formulario sin Socket.IO", async () => {
+	const t = setup();
+	const progress = { current: 2, total: 4, progress: 50, message: "Procesando" };
+	t.env.frappe.call = async () => ({ message: { status: "started", running: true, progress } });
+	await t.start();
+	assert.equal(t.frm.__cei_progress.current, 2);
+	t.env.cei_render_progress(t.frm, { ...progress, current: 1 });
+	assert.equal(t.frm.__cei_progress.current, 2);
+});

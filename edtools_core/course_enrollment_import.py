@@ -10,6 +10,7 @@ from collections import defaultdict
 from typing import Any, Callable
 
 import datetime
+from zipfile import BadZipFile
 
 import frappe
 from frappe import _
@@ -56,7 +57,8 @@ def coerce_enrollment_date_str(val) -> str | None:
 		if not s:
 			return None
 		try:
-			return str(getdate(s))
+			parsed = getdate(s)
+			return str(parsed) if parsed else None
 		except Exception:
 			return None
 	if isinstance(val, datetime.datetime):
@@ -64,7 +66,8 @@ def coerce_enrollment_date_str(val) -> str | None:
 	if isinstance(val, datetime.date):
 		return str(val)
 	try:
-		return str(getdate(val))
+		parsed = getdate(val)
+		return str(parsed) if parsed else None
 	except Exception:
 		return None
 
@@ -121,7 +124,7 @@ def _parse_import_xlsx(file_path: str) -> tuple[dict[str, int], list[dict[str, A
 				val = r[idx]
 				if name == "ENROLLMENT DATE" and val is not None and val != "":
 					coerced = coerce_enrollment_date_str(val)
-					row_dict[name] = coerced or ""
+					row_dict[name] = coerced or str(val).strip()
 				else:
 					row_dict[name] = (str(val).strip() if val is not None else "")
 			else:
@@ -134,7 +137,7 @@ def parse_import_file(file_path: str) -> tuple[dict[str, int], list[dict[str, An
 	path_lower = (file_path or "").lower()
 	if path_lower.endswith(".csv"):
 		return _parse_import_csv(file_path)
-	if path_lower.endswith(".xlsx") or path_lower.endswith(".xls"):
+	if path_lower.endswith(".xlsx"):
 		return _parse_import_xlsx(file_path)
 	return {}, []
 
@@ -150,13 +153,14 @@ def validate_import_format(file_path: str) -> tuple[bool, list[dict[str, Any]]]:
 	if not (
 		file_path.lower().endswith(".csv")
 		or file_path.lower().endswith(".xlsx")
-		or file_path.lower().endswith(".xls")
 	):
 		errors.append({"row": None, "message": _("El archivo debe ser Excel (.xlsx) o CSV.")})
 		return False, errors
 
 	try:
 		col_index, data_rows = parse_import_file(file_path)
+	except (BadZipFile, KeyError, csv.Error, UnicodeDecodeError):
+		return False, [{"row": None, "message": _("No se pudo leer el archivo. Guarda como XLSX o CSV UTF-8.")}]
 	except ValueError as exc:
 		return False, [{"row": None, "message": str(exc)}]
 	missing = [c for c in REQUIRED_COLUMNS if c not in col_index]
@@ -175,6 +179,8 @@ def validate_import_format(file_path: str) -> tuple[bool, list[dict[str, Any]]]:
 
 	for i, row in enumerate(data_rows):
 		row_num = i + 2
+		if row.get("ENROLLMENT DATE") and not coerce_enrollment_date_str(row["ENROLLMENT DATE"]):
+			errors.append({"row": row_num, "message": f"Fila {row_num}: usa una fecha válida en ENROLLMENT DATE."})
 		try:
 			group_label(row.get("GROUP"))
 		except ValueError as exc:
@@ -416,6 +422,7 @@ def process_enrollments(
 	mitad del archivo no deja matrículas a medias y volver a correrlo salta lo ya hecho.
 	"""
 	results: list[dict[str, Any]] = []
+	row_count = 0
 
 	def _commit():
 		if commit_each_row:
@@ -448,6 +455,8 @@ def process_enrollments(
 				"detail": detail or "",
 			}
 		)
+		if progress_callback and row_count:
+			progress_callback(len(results), row_count, _("Filas procesadas"))
 
 	out: dict[str, Any] = {
 		"success": False,
@@ -466,6 +475,7 @@ def process_enrollments(
 	ok, validation_errors = validate_import_format(file_path)
 	if not ok:
 		out["validation_errors"] = validation_errors
+		out["summary"]["rows_with_errors"] = len(validation_errors)
 		for e in validation_errors:
 			_add_result(
 				row=e.get("row"),
@@ -480,6 +490,9 @@ def process_enrollments(
 		return out
 
 	_unused_col_index, data_rows = parse_import_file(resolved)
+	row_count = len(data_rows)
+	if progress_callback:
+		progress_callback(0, row_count, _("Validando estudiantes y asignaturas"))
 	coerced_default = coerce_enrollment_date_str(default_enrollment_date)
 	default_date = coerced_default or nowdate()
 
@@ -568,14 +581,6 @@ def process_enrollments(
 	total_dup = 0
 
 	group_keys = list(groups.keys())
-	prog_total = max(len(data_rows), 1)
-	prog_i = 0
-
-	def _bump(msg):
-		nonlocal prog_i
-		prog_i += 1
-		if progress_callback:
-			progress_callback(min(prog_i, prog_total), prog_total, msg)
 
 	for key in group_keys:
 		course_frappe, year, term_label, section_key = key
@@ -590,6 +595,11 @@ def process_enrollments(
 				msg = _("El archivo asigna al estudiante a varias secciones de la misma asignatura y periodo.")
 			elif group and not has_custom_term:
 				msg = _("GROUP requiere el campo custom_academic_term en Course Enrollment.")
+			elif student_name in programs:
+				total_dup += 1
+				_add_result(row=row_num, student_id=student_raw, student=student_name, course=course_frappe,
+					academic_term=term_name, status="Duplicado", detail=_("Fila repetida en este archivo; se usa la primera."))
+				continue
 			else:
 				pe_name, pe_year, msg = get_unique_program_enrollment(student_name, year, strict=bool(group))
 			if not msg:
@@ -639,6 +649,8 @@ def process_enrollments(
 				enroll_moodle_instructors_from_student_group,
 				prepare_moodle_course_for_enrollment_tool,
 			)
+			if progress_callback:
+				progress_callback(len(results), row_count, _("Preparando el grupo y el aula en Moodle"))
 
 			sg_name = ensure_student_group_for_course_import(
 				course_frappe,
@@ -686,13 +698,9 @@ def process_enrollments(
 				)
 			continue
 
-		seen_student_last_row: dict[str, tuple[int, str, str]] = {}
 		for row_num, student_name, _student_raw, enroll_date in rows:
-			seen_student_last_row[student_name] = (row_num, student_name, enroll_date)
-		unique_rows = list(seen_student_last_row.values())
-
-		for row_num, student_name, enroll_date in unique_rows:
-			_bump(_("Inscribiendo: {0} — {1}").format(student_name, term_name))
+			if progress_callback:
+				progress_callback(len(results), row_count, _("Sincronizando inscripciones con Moodle"))
 
 			pe_name, pe_year = programs[student_name]
 
@@ -803,7 +811,9 @@ def process_enrollments(
 				# Revertir solo esta fila (en Postgres, además, la transacción queda abortada
 				# tras un error y las filas siguientes fallarían).
 				_rollback()
-				msg = _plain_user_message_from_exception(e)
+				msg = _("Moodle procesó la matrícula, pero falló el registro local. Verifica ambos sistemas. {0}").format(
+					_plain_user_message_from_exception(e)
+				)
 				out["errors"].append(
 					{"row": row_num, "message": msg}
 				)

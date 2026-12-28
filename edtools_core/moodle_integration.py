@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+from urllib.parse import urlsplit
 from typing import Any, Dict, List
 
 import frappe
@@ -40,7 +41,19 @@ def _get_moodle_config() -> tuple[str, str]:
 
 
 def _moodle_post(wsfunction: str, data: Dict[str, Any] | None = None, *, timeout: int = 20) -> Any:
-    url, token = _get_moodle_config()
+    # No mezclar el token de un entorno con la URL de otro.
+    url, token = os.getenv("MOODLE_URL"), os.getenv("MOODLE_TOKEN")
+    if url is None and token is None:
+        url = frappe.conf.get("moodle_url") or frappe.conf.get("MOODLE_URL")
+        token = frappe.conf.get("moodle_token") or frappe.conf.get("MOODLE_TOKEN")
+    if not url or not token:
+        raise ValueError("Configura MOODLE_URL y MOODLE_TOKEN juntos para este ambiente.")
+    parts = urlsplit(url)
+    if (parts.scheme != "https" or not parts.hostname or parts.username or parts.password
+            or parts.query or parts.fragment or not parts.path.endswith("/webservice/rest/server.php")):
+        raise ValueError("MOODLE_URL debe ser la dirección HTTPS del servicio REST de Moodle.")
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" and parts.hostname != "data.ced.com.co":
+        raise ValueError("Staging solo puede sincronizar con el Moodle de pruebas data.ced.com.co.")
     payload: Dict[str, Any] = {
         "wstoken": token,
         "wsfunction": wsfunction,
@@ -50,16 +63,17 @@ def _moodle_post(wsfunction: str, data: Dict[str, Any] | None = None, *, timeout
         payload.update(data)
 
     try:
-        r = requests.post(url, data=payload, timeout=timeout)
-    except Exception as e:
-        frappe.log_error(message=str(e), title="Moodle request failed")
-        raise
+        r = requests.post(url, data=payload, timeout=timeout, allow_redirects=False)
+    except requests.RequestException:
+        raise RuntimeError(f"No se confirmó la respuesta de Moodle ({wsfunction}). Verifica el resultado antes de reintentar.") from None
+
+    if not 200 <= r.status_code < 300:
+        raise RuntimeError(f"Moodle devolvió HTTP {r.status_code} ({wsfunction}). Verifica la configuración.")
 
     try:
         return r.json()
-    except Exception:
-        frappe.log_error(message=r.text, title=f"Moodle non-JSON response ({wsfunction})")
-        raise
+    except ValueError:
+        raise RuntimeError(f"Respuesta de Moodle no válida ({wsfunction}).") from None
 
 
 def get_all_categories() -> List[Dict[str, Any]]:
@@ -648,10 +662,12 @@ def enrol_user_in_course(
     resp = _moodle_post("enrol_manual_enrol_users", data=payload, timeout=20)
     if isinstance(resp, dict) and resp.get("exception"):
         msg = (resp.get("message") or "").lower()
-        if "already" in msg or "enrolled" in msg or "duplicate" in msg:
+        if ("already" in msg or "duplicate" in msg or "ya está matriculado" in msg) and int(user_id) in get_enrolled_user_ids(course_id):
             return {"already_enrolled": True}
         frappe.log_error(message=str(resp), title="Moodle enrol_user error")
         frappe.throw(f"Moodle error (enrol_user): {resp.get('message') or resp.get('errorcode')}")
+    if resp is not None and resp != [] and resp != {}:
+        raise RuntimeError("Moodle no confirmó la matrícula. Verifica el aula antes de reintentar.")
     return {"enrolled": True}
 
 

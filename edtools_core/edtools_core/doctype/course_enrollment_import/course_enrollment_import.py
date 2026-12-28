@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import os
+from pathlib import Path
 
 import frappe
 from frappe import _
@@ -12,7 +14,6 @@ from frappe.model.document import Document
 from frappe.utils import format_datetime, now_datetime
 
 from edtools_core.course_enrollment_import import coerce_enrollment_date_str, process_enrollments
-from edtools_core.grade_import import _resolve_file_path
 
 DOCTYPE = "Course Enrollment Import"
 
@@ -28,19 +29,48 @@ EVENT_PROGRESS = "course_enrollment_import_progress"
 EVENT_DONE = "course_enrollment_import_done"
 
 
+def _checked_file(url, expected=None):
+	"""Validar el adjunto como el usuario que inició la operación, incluso en el worker."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	if not isinstance(url, str) or not url.startswith("/private/files/"):
+		frappe.throw(_("Adjunta un archivo privado .xlsx o .csv. Si era público, vuelve a subirlo como privado."))
+	name = frappe.db.get_value("File", {"file_url": url, "is_private": 1, "is_folder": 0}, "name")
+	if not name:
+		frappe.throw(_("No se encontró el adjunto privado. Vuelve a subirlo."))
+	file_doc = frappe.get_doc("File", name)
+	file_doc.check_permission("read")
+	path = Path(file_doc.get_full_path()).resolve()
+	root = Path(frappe.get_site_path("private", "files")).resolve()
+	if not path.is_relative_to(root) or not path.is_file() or path.suffix.lower() not in (".xlsx", ".csv"):
+		frappe.throw(_("Se requiere un archivo privado .xlsx o .csv disponible en este sitio."))
+	digest = hashlib.sha256()
+	with path.open("rb") as stream:
+		for block in iter(lambda: stream.read(65536), b""):
+			digest.update(block)
+	revision = digest.hexdigest()
+	if expected is not None and expected != revision:
+		frappe.throw(_("El contenido cambió. Vuelve a generar la vista previa."))
+	return str(path), revision
+
+
+def _notify(event, data, user):
+	"""Una caída del canal de notificaciones no debe cambiar el resultado del trabajo."""
+	try:
+		frappe.publish_realtime(event, data, user=user)
+	except Exception:
+		frappe.logger().warning("Course Enrollment Import: aviso en tiempo real no disponible")
+
+
 class CourseEnrollmentImport(Document):
 	@frappe.whitelist()
 	def preview_groups(self):
 		"""Simulación local: no escribe datos ni llama a Moodle."""
 		self.check_permission("write")
-		url = self.get("excel_file")
-		if not url or not url.startswith(("/files/", "/private/files/")):
-			frappe.throw(_("Adjunta un archivo Excel o CSV."))
-		file_doc = frappe.get_doc("File", frappe.db.get_value("File", {"file_url": url}, "name"))
-		file_doc.check_permission("read")
-		result = process_enrollments(url, preview=True)
+		path, revision = _checked_file(self.get("excel_file"))
+		result = process_enrollments(path, preview=True)
 		errors = result["validation_errors"] or result["errors"]
 		return {
+			"revision": revision,
 			"sections": result.get("sections", []),
 			"errors": errors[:15],
 			"error_count": len(errors),
@@ -50,27 +80,22 @@ class CourseEnrollmentImport(Document):
 	@frappe.whitelist()
 	def clear_import_results(self):
 		"""Limpia únicamente los campos de resultados de importación."""
+		self.check_permission("write")
 		if _import_running():
 			frappe.throw(_("Hay una importación en curso; espera a que termine para limpiar los resultados."))
 		self.result_summary = ""
 		self.result_errors = ""
-		self.flags.ignore_permissions = True
-		self.save()
+		frappe.db.set_single_value(DOCTYPE, {"result_summary": "", "result_errors": ""})
 		return {"ok": True}
 
 	@frappe.whitelist()
-	def process_import(self):
+	def process_import(self, revision=None):
 		"""Valida lo mínimo y encola el import; el resultado queda en el formulario al terminar."""
 		file_url = (self.get("excel_file") or "").strip()
-		if not file_url:
-			frappe.throw(_("Por favor adjunta un archivo Excel (.xlsx) o CSV."))
-
-		if not _resolve_file_path(file_url):
-			frappe.throw(
-				_(
-					"No se encontró el archivo en el servidor. Si lo subiste como privado, se soporta; vuelve a intentar o recarga el archivo."
-				)
-			)
+		self.check_permission("write")
+		if not revision:
+			frappe.throw(_("Actualiza el formulario y vuelve a generar la vista previa."))
+		_checked_file(file_url, revision)
 
 		if _import_running():
 			frappe.throw(
@@ -106,15 +131,24 @@ class CourseEnrollmentImport(Document):
 		# "en cola", y el control de duplicados de Frappe ve el job desde ya (doble clic).
 		frappe.db.commit()
 
-		job = frappe.enqueue(
-			"edtools_core.edtools_core.doctype.course_enrollment_import.course_enrollment_import.run_import_job",
-			queue=QUEUE,
-			timeout=JOB_TIMEOUT,
-			job_id=JOB_ID,
-			deduplicate=True,
-			file_url=file_url,
-			default_enrollment_date=default_date,
-		)
+		try:
+			job = frappe.enqueue(
+				"edtools_core.edtools_core.doctype.course_enrollment_import.course_enrollment_import.run_import_job",
+				queue=QUEUE,
+				timeout=JOB_TIMEOUT,
+				job_id=JOB_ID,
+				deduplicate=True,
+				file_url=file_url,
+				revision=revision,
+				default_enrollment_date=default_date,
+			)
+		except Exception:
+			frappe.db.rollback()
+			frappe.db.set_single_value(DOCTYPE, "result_summary", _status_html(
+				_("No se pudo confirmar el envío a la cola"), _("Comprueba el estado antes de reintentar.")
+			))
+			frappe.db.commit()
+			raise
 		if job is None:
 			# Frappe no lo encoló porque ya había uno en cola o corriendo.
 			frappe.throw(
@@ -132,27 +166,34 @@ class CourseEnrollmentImport(Document):
 def get_import_status():
 	"""Para el formulario: ¿hay una importación en cola o corriendo?"""
 	frappe.has_permission(DOCTYPE, "read", throw=True)
-	from frappe.utils.background_jobs import get_job_status
+	from frappe.utils.background_jobs import get_job
 
-	status = get_job_status(JOB_ID)
+	job = get_job(JOB_ID)
+	status = job.get_status() if job else None
 	status = str(getattr(status, "value", status) or "")
-	return {"running": status in ("queued", "started"), "status": status}
+	progress = job.meta.get("cei_progress") if status == "started" else None
+	return {"running": status in ("queued", "started"), "status": status, "progress": progress}
 
 
-def run_import_job(file_url: str, default_enrollment_date: str | None = None):
+def run_import_job(file_url: str, default_enrollment_date: str | None = None, revision=None):
 	"""Trabajo en segundo plano. Corre como el usuario que lanzó el import."""
 	from frappe.utils.file_lock import LockTimeoutError
 	from frappe.utils.synchronization import filelock
+	from rq import get_current_job
 
 	user = frappe.session.user
+	job = get_current_job()
 
 	def _progress(current, total, message):
-		pct = min(100, round(100 * current / total, 1)) if total and total > 0 else 0
-		frappe.publish_realtime(
-			EVENT_PROGRESS,
-			{"progress": pct, "current": current, "total": total, "message": message or ""},
-			user=user,
-		)
+		pct = min(99, round(100 * current / total, 1)) if total and total > 0 else 0
+		data = {"progress": pct, "current": current, "total": total, "message": message}
+		if job:
+			try:
+				job.meta["cei_progress"] = data
+				job.save_meta()
+			except Exception:
+				frappe.logger().warning("Course Enrollment Import: no se pudo actualizar el progreso")
+		_notify(EVENT_PROGRESS, data, user)
 
 	try:
 		# Segundo candado, por si alguna vez hay dos workers en la cola: el de Frappe
@@ -171,9 +212,7 @@ def run_import_job(file_url: str, default_enrollment_date: str | None = None):
 			)
 			frappe.db.commit()
 
-			file_path = _resolve_file_path(file_url)
-			if not file_path:
-				raise FileNotFoundError(_("No se encontró el archivo {0} en el servidor.").format(file_url))
+			file_path, _revision = _checked_file(file_url, revision)
 
 			result = process_enrollments(
 				file_path,
@@ -189,7 +228,7 @@ def run_import_job(file_url: str, default_enrollment_date: str | None = None):
 			frappe.db.commit()
 
 			has_issues = bool(result.get("validation_errors") or result.get("errors"))
-			frappe.publish_realtime(
+			_notify(
 				EVENT_DONE,
 				{
 					"ok": bool(result.get("success")) and not has_issues,
@@ -201,7 +240,7 @@ def run_import_job(file_url: str, default_enrollment_date: str | None = None):
 	except LockTimeoutError:
 		# Otra importación tiene el candado: no tocar su resumen.
 		frappe.db.rollback()
-		frappe.publish_realtime(
+		_notify(
 			EVENT_DONE,
 			{"ok": False, "message": _("Ya había otra importación corriendo; esta no se ejecutó.")},
 			user=user,
@@ -224,9 +263,9 @@ def run_import_job(file_url: str, default_enrollment_date: str | None = None):
 			),
 		)
 		frappe.db.commit()
-		frappe.publish_realtime(
+		_notify(
 			EVENT_DONE,
-			{"ok": False, "message": _("La importación se detuvo por un error: {0}").format(str(e)[:200])},
+			{"ok": False, "message": _("La importación se detuvo. Revisa el resumen.")},
 			user=user,
 		)
 
@@ -289,7 +328,7 @@ def build_results_html(result: dict) -> tuple[str, str]:
 				<td style="border: 1px solid var(--border-color); padding: 10px;">—</td>
 				<td style="border: 1px solid var(--border-color); padding: 10px;">—</td>
 				<td style="border: 1px solid var(--border-color); padding: 10px;">ErrorValidacion</td>
-				<td style="border: 1px solid var(--border-color); padding: 10px;">{e.get('message', '')}</td>
+				<td style="border: 1px solid var(--border-color); padding: 10px;">{html.escape(str(e.get('message', '')))}</td>
 			</tr>
 			"""
 	else:
@@ -327,7 +366,7 @@ def build_results_html(result: dict) -> tuple[str, str]:
 	errors_html = ""
 	if errors:
 		error_items = "".join(
-			f"<li>{_('Fila')} {e.get('row') if e.get('row') is not None else '—'}: {e.get('message', '')}</li>"
+			f"<li>{_('Fila')} {e.get('row') if e.get('row') is not None else '—'}: {html.escape(str(e.get('message', '')))}</li>"
 			for e in errors
 		)
 		errors_html = f"""
