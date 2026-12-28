@@ -23,22 +23,65 @@ frappe.ui.form.on("Course Enrollment Import", {
 		frm.page.clear_user_actions();
 		frm.dashboard.clear_headline();
 
-		frappe.call({ method: CEI_STATUS_METHOD }).then(function (r) {
-			const running = !!(r.message && r.message.running);
-			if (running) {
-				frm.dashboard.set_headline_alert(
-					__("Importación en curso. Puedes cerrar esta ventana: el resultado aparecerá aquí al terminar."),
-					"orange"
-				);
-				frm.add_custom_button(__("Ver progreso"), function () {
-					cei_open_progress(frm);
-				});
-				return;
-			}
-			cei_add_actions(frm);
-		});
+		cei_watch(frm);
 	},
 });
+
+// El evento de Socket.IO puede perderse al reconectar o al reabrir el formulario.
+// Una sola consulta en vuelo por seguimiento; ignorar respuestas de vistas anteriores.
+function cei_watch(frm) {
+	clearTimeout(frm.__cei_timer);
+	const watch = frm.__cei_watch = {};
+	const current = () => frm.__cei_watch === watch && window.cur_frm === frm
+		&& frappe.get_route()[1] === frm.doctype;
+	let shown = false;
+	async function check() {
+		if (!current()) return;
+		let state;
+		try {
+			state = (await frappe.call({ method: CEI_STATUS_METHOD, quiet: true })).message;
+		} catch (error) {
+			state = null;
+		}
+		if (!current()) return;
+		if (!state || typeof state.running !== "boolean") {
+			frm.dashboard.set_headline_alert(__("No se pudo consultar el estado. Reintentando…"), "orange");
+			frm.__cei_timer = setTimeout(check, 5000);
+			return;
+		}
+		if (!state.running) {
+			frm.dashboard.clear_headline();
+			if (frm.__cei_active) {
+				frm.__cei_active = false;
+				if (frm.__cei_dialog) frm.__cei_dialog.hide();
+				frm.__cei_dialog = null;
+				frm.reload_doc();
+				return;
+			}
+			if (["failed", "stopped", "canceled"].includes(state.status)) {
+				frm.dashboard.set_headline_alert(__("La importación se interrumpió. Revisa los resultados."), "red");
+			}
+			cei_add_actions(frm);
+			return;
+		}
+		frm.__cei_active = true;
+		frm.__cei_status = state.status;
+		if (!shown) {
+			shown = true;
+			frm.add_custom_button(__("Ver progreso"), () => cei_open_progress(frm));
+		}
+		frm.dashboard.set_headline_alert(cei_status_text(frm), "orange");
+		const d = frm.__cei_dialog;
+		if (d && !d.__has_progress) d.$wrapper.find(".progress-message").text(cei_status_text(frm));
+		frm.__cei_timer = setTimeout(check, 3000);
+	}
+	check();
+}
+
+function cei_status_text(frm) {
+	return frm.__cei_status === "queued" ? __("Importación en cola.")
+		: __("Procesando inscripciones. El resultado se actualizará automáticamente.");
+}
 
 function cei_add_actions(frm) {
 	frm.add_custom_button(__("Vista previa e importación"), async function () {
@@ -82,6 +125,8 @@ function cei_add_actions(frm) {
 					freeze_message: __("Poniendo la importación en cola..."),
 					callback: function (r) {
 						if (r.message && r.message.queued) {
+							frm.__cei_active = true;
+							frm.__cei_status = "queued";
 							cei_open_progress(frm);
 						}
 						frm.reload_doc();
@@ -116,6 +161,7 @@ function cei_bind_realtime(frm) {
 		const d = frm.__cei_dialog;
 		if (!d || !d.$wrapper) return;
 		const pct = data && data.progress != null ? data.progress : 0;
+		d.__has_progress = true;
 		d.$wrapper.find(".progress-bar").css("width", pct + "%");
 		d.$wrapper.find(".progress-message").text((data && data.message) || "");
 		if (data && data.total) {
@@ -124,11 +170,7 @@ function cei_bind_realtime(frm) {
 	});
 
 	frappe.realtime.on(CEI_EVENT_DONE, function (data) {
-		const d = frm.__cei_dialog;
-		if (d && d.$wrapper) {
-			d.$wrapper.find(".progress-bar").css("width", "100%").removeClass("progress-bar-animated");
-			d.$wrapper.find(".progress-message").text(__("Finalizado."));
-		}
+		if (!frm.__cei_active || window.cur_frm !== frm || frappe.get_route()[1] !== frm.doctype) return;
 		if (data && data.message) {
 			frappe.msgprint({
 				message: data.message,
@@ -136,7 +178,8 @@ function cei_bind_realtime(frm) {
 				title: __("Resultado"),
 			});
 		}
-		frm.reload_doc();
+		// El worker publica antes de que RQ marque el trabajo como terminado.
+		// La consulta de estado recarga una sola vez al confirmar el cierre.
 	});
 }
 
@@ -160,7 +203,7 @@ function cei_open_progress(frm) {
 			"</div>" +
 			'<p class="progress-count text-muted small"></p>' +
 			'<p class="progress-message text-muted small">' +
-			__("En cola. Empieza en unos segundos...") +
+			cei_status_text(frm) +
 			"</p>" +
 			'<p class="text-muted small">' +
 			__("Puedes cerrar esta ventana: la importación sigue y el resultado queda en el formulario.") +
