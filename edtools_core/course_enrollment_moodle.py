@@ -8,6 +8,7 @@ import datetime
 
 import frappe
 from frappe.utils import getdate
+from edtools_core.course_sections import course_idnumber, group_label
 
 
 def prepare_moodle_course_for_enrollment_tool(
@@ -16,6 +17,7 @@ def prepare_moodle_course_for_enrollment_tool(
 	course: str,
 	*,
 	show_progress_msgs: bool = True,
+	group: str = "",
 ) -> int:
 	"""
 	Asegura categorías de año/término y el curso en Moodle (misma lógica que Course Enrollment Tool).
@@ -83,11 +85,16 @@ def prepare_moodle_course_for_enrollment_tool(
 	term_category_name = get_term_category_name(str(academic_term))
 	term_idnumber = str(academic_term)
 
-	moodle_course_idnumber = f"{term_category_name}::{course_name}"
+	group = group_label(group)
+	moodle_course_idnumber = course_idnumber(term_category_name, course_name, group)
 
 	moodle_fullname = (
 		f"{term_category_name},{course_shortname}, 1, {course_title} {term_idnumber} {term_start_date_str}"
 	)
+	if group:
+		moodle_fullname += f" - {group}"
+		if len(moodle_fullname) > 255:
+			frappe.throw("El nombre del aula Moodle supera 255 caracteres. Acorta GROUP.")
 	moodle_course_shortname = moodle_fullname
 
 	moodle_course_id = ensure_course(

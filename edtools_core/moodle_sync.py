@@ -18,10 +18,6 @@ import frappe
 
 from edtools_core.moodle_users import ensure_moodle_user, get_user_by_email, update_moodle_user_suspended
 from edtools_core.moodle_integration import (
-    ensure_academic_year_category,
-    ensure_academic_term_category,
-    ensure_course,
-    get_term_category_name,
     enrol_user_in_course,
     unenrol_user_from_course,
     find_moodle_course_for_enrollment,
@@ -39,6 +35,7 @@ def sync_student_enrollment_to_moodle(
     academic_year: str,
     academic_term: str,
     course: str,
+    moodle_course_id: int | None = None,
 ):
     """
     Sincroniza un estudiante específico con Moodle:
@@ -58,7 +55,6 @@ def sync_student_enrollment_to_moodle(
     # ===============================
 
     student_doc = frappe.get_doc("Student", student)
-    course_doc = frappe.get_doc("Course", course)
 
     # Para crear usuario en Moodle, moodle_users usa student.user → User.email
     if not student_doc.user or not str(student_doc.user).strip():
@@ -74,62 +70,12 @@ def sync_student_enrollment_to_moodle(
     moodle_user = ensure_moodle_user(student_doc)
     moodle_user_id = moodle_user["id"]
 
-    # ===============================
-    # 3️⃣ Categorías académicas
-    # ===============================
-
-    year_category_id = ensure_academic_year_category(
-        academic_year
-    )
-
-    term_category_id = ensure_academic_term_category(
-        academic_term_label=academic_term,
-        parent_year_category_id=year_category_id,
-    )
-
-    # ===============================
-    # 4️⃣ Curso Moodle
-    # ===============================
-
-    # Course en Education no tiene 'course_code'; derivar shortname como en Course Enrollment Tool
-    course_shortname = (
-        getattr(course_doc, "course_code", None) or getattr(course_doc, "short_name", None) or ""
-    )
-    if isinstance(course_shortname, str):
-        course_shortname = course_shortname.strip()
-    if not course_shortname and course_doc.course_name:
-        course_shortname = course_doc.course_name.split(" - ", 1)[0].strip()
-    course_shortname = course_shortname or course_doc.course_name
-    course_title = (
-        course_doc.course_name.split(" - ", 1)[1].strip()
-        if " - " in (course_doc.course_name or "")
-        else (course_doc.course_name or "")
-    )
-
-    # Formato cliente: fullname = nombre categoría hija, short_name, 1, nombre del curso, idnumber categoría hija, fecha inicio término
-    # Ej: "202601,STA 530, 1, RESEARCH 2026 (Spring A) 1/5/26"
-    term_category_name_ym = get_term_category_name(academic_term)
-    term_start_date_str = _get_term_start_date_mdy(academic_term)
-    moodle_fullname = (
-        f"{term_category_name_ym},{course_shortname}, 1, {course_title} {academic_term} {term_start_date_str}"
-    )
-    moodle_course_shortname = moodle_fullname  # mismo formato, único por periodo
-
-    # Mismo idnumber que Course Enrollment Tool / prepare_moodle_course_for_enrollment_tool
-    # (YYYYMM::nombre completo del curso en EdTools), no course_doc.name — evita curso duplicado
-    # en Moodle y matrícula en un curso vacío distinto al creado por el import/CET.
-    course_display_name = (course_doc.course_name or course or "").strip()
-    moodle_course_idnumber = f"{term_category_name_ym}::{course_display_name}"
-
-    moodle_course_id = ensure_course(
-        category_id=term_category_id,
-        term_category_name=term_category_name_ym,
-        term_idnumber=academic_term,
-        term_start_date_str=term_start_date_str,
-        course_fullname=moodle_fullname,
-        course_shortname=moodle_course_shortname,
-        course_idnumber=moodle_course_idnumber,
-    )
+    # Estudiantes e instructores deben usar exactamente la misma aula.
+    if moodle_course_id is None:
+        from edtools_core.course_enrollment_moodle import prepare_moodle_course_for_enrollment_tool
+        moodle_course_id = prepare_moodle_course_for_enrollment_tool(
+            academic_year, academic_term, course, show_progress_msgs=False
+        )
 
     # ===============================
     # 5️⃣ Matrícula en el curso Moodle
@@ -434,7 +380,7 @@ def _get_moodle_course_ids_from_edtools_enrollments(student: str) -> List[int]:
     ce_list = frappe.get_all(
         "Course Enrollment",
         filters={"student": student},
-        fields=["course", "program_enrollment", "custom_academic_term"],
+        fields=["course", "program_enrollment", "custom_academic_term", "custom_moodle_group"],
     )
     if not ce_list:
         return []
@@ -453,6 +399,7 @@ def _get_moodle_course_ids_from_edtools_enrollments(student: str) -> List[int]:
             )
         moodle_course_id = find_moodle_course_for_enrollment(
             course_name=ce.course,
+            group=ce.get("custom_moodle_group"),
             academic_term=academic_term,
         )
         if moodle_course_id is not None:
@@ -500,6 +447,7 @@ def unenrol_student_from_moodle_course(
     student: str,
     course: str,
     academic_term: str | None = None,
+    group: str = "",
 ) -> dict:
     """Desmatricula un estudiante de un curso en Moodle.
 
@@ -545,6 +493,7 @@ def unenrol_student_from_moodle_course(
 
     moodle_course_id = find_moodle_course_for_enrollment(
         course_name=course,
+        group=group,
         academic_term=academic_term,
     )
     if moodle_course_id is None:
@@ -606,6 +555,7 @@ def on_course_enrollment_trash(doc, method=None):
     try:
         result = unenrol_student_from_moodle_course(
             student=doc.student,
+            group=doc.get("custom_moodle_group"),
             course=doc.course,
             academic_term=getattr(doc, "custom_academic_term", None) or getattr(doc, "academic_term", None),
         )

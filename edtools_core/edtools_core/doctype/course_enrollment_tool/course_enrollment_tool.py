@@ -107,6 +107,20 @@ class CourseEnrollmentTool(Document):
 			frappe.throw("❌ Academic Year es obligatorio para sincronizar con Moodle")
 		if not self.academic_term:
 			frappe.throw("❌ Academic Term es obligatorio para sincronizar con Moodle")
+		from edtools_core.course_sections import manual_group
+		group = manual_group(self)
+		if group:
+			from edtools_core.course_enrollment_import import get_unique_program_enrollment
+			for row in self.students:
+				pe, _, error = get_unique_program_enrollment(row.student, self.academic_year, strict=True)
+				if error or pe != row.program_enrollment:
+					frappe.throw(error or "La matrícula de programa no corresponde al estudiante.")
+				previous = frappe.db.get_value("Course Enrollment", {
+					"student": row.student, "course": self.course, "custom_academic_term": self.academic_term,
+					"docstatus": 1,
+				}, ["name", "custom_student_group"], as_dict=True)
+				if previous and previous.custom_student_group != self.student_group:
+					frappe.throw("Hay un estudiante inscrito en otra sección. Revisa el traslado antes de continuar.")
 		try:
 			from edtools_core.course_enrollment_moodle import (
 				enroll_moodle_instructors_from_student_group,
@@ -118,6 +132,7 @@ class CourseEnrollmentTool(Document):
 				str(self.academic_term),
 				self.course,
 				show_progress_msgs=True,
+				group=group,
 			)
 		except Exception as e:
 			frappe.throw(
@@ -213,6 +228,7 @@ class CourseEnrollmentTool(Document):
 						academic_year=self.academic_year,
 						academic_term=self.academic_term,
 						course=self.course,
+						moodle_course_id=moodle_course_id,
 					)
 					if sync_result.get("already_enrolled"):
 						already_enrolled_students.append(
@@ -247,6 +263,8 @@ class CourseEnrollmentTool(Document):
 					"program_enrollment": row.program_enrollment,
 					"enrollment_date": enroll_date,
 					"custom_academic_year": self.academic_year,
+					"custom_student_group": self.student_group,
+					"custom_moodle_group": group,
 					"custom_academic_term": self.academic_term
 				})
 				

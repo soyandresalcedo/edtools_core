@@ -14,6 +14,7 @@ import datetime
 import frappe
 from frappe import _
 from frappe.utils import getdate, nowdate
+from edtools_core.course_sections import course_idnumber, existing_section, group_key, group_label
 
 from edtools_core.grade_import import (
 	SEMESTER_SUFFIX_TO_TERM,
@@ -25,7 +26,7 @@ from edtools_core.grade_import import (
 )
 
 REQUIRED_COLUMNS = ["ID", "SEMESTER", "COURSE"]
-OPTIONAL_COLUMNS = ["ENROLLMENT DATE"]
+OPTIONAL_COLUMNS = ["ENROLLMENT DATE", "GROUP"]
 
 SEMESTER_RE = re.compile(r"^\d{6}$")
 
@@ -167,6 +168,10 @@ def validate_import_format(file_path: str) -> tuple[bool, list[dict[str, Any]]]:
 
 	for i, row in enumerate(data_rows):
 		row_num = i + 2
+		try:
+			group_label(row.get("GROUP"))
+		except ValueError as exc:
+			errors.append({"row": row_num, "message": f"Fila {row_num}: {exc}"})
 		student_id = (row.get("ID") or "").strip()
 		if not student_id:
 			errors.append(
@@ -230,7 +235,7 @@ def validate_import_format(file_path: str) -> tuple[bool, list[dict[str, Any]]]:
 	return True, []
 
 
-def build_import_student_group_name(course_doc, year: str, term_label: str) -> str:
+def build_import_student_group_name(course_doc, year: str, term_label: str, group="") -> str:
 	course_name = (course_doc.course_name or "").strip()
 	if " - " in course_name:
 		short = course_name.split(" - ", 1)[0].strip()
@@ -238,7 +243,13 @@ def build_import_student_group_name(course_doc, year: str, term_label: str) -> s
 	else:
 		short = (getattr(course_doc, "short_name", None) or course_name or course_doc.name).strip()
 		title = course_name or short
-	return f"Course - {short} - {title} - {year} ({term_label})"
+	base = f"Course - {short} - {title} - {year} ({term_label})"
+	if not group:
+		return base
+	name = f"{base} - {group}"
+	if len(name) > 140:
+		raise ValueError("El nombre del Student Group supera 140 caracteres. Acorta GROUP.")
+	return name
 
 
 def _unique_preserve_order(items: list[str]) -> list[str]:
@@ -258,13 +269,19 @@ def ensure_student_group_for_course_import(
 	term_label: str,
 	year: str,
 	student_names: list[str],
+	group: str = "",
+	section_name: str | None = None,
 ) -> str:
 	course_doc = frappe.get_cached_doc("Course", course_frappe)
-	group_name = build_import_student_group_name(course_doc, year, term_label)
+	group_name = section_name or build_import_student_group_name(course_doc, year, term_label, group)
 	student_names = _unique_preserve_order([s for s in student_names if s])
 
 	if frappe.db.exists("Student Group", group_name):
 		doc = frappe.get_doc("Student Group", group_name)
+		if group_key(doc.get("custom_moodle_group")) != group_key(group) or (
+			group and (doc.course != course_frappe or doc.academic_term != academic_term_name)
+		):
+			raise ValueError("El nombre de Student Group ya pertenece a otra sección.")
 		existing = {r.student for r in (doc.students or [])}
 		max_roll = 0
 		for r in doc.students or []:
@@ -299,6 +316,7 @@ def ensure_student_group_for_course_import(
 	doc.academic_year = academic_year
 	doc.group_based_on = "Course"
 	doc.student_group_name = group_name
+	doc.custom_moodle_group = group
 	doc.academic_term = academic_term_name
 	doc.course = course_frappe
 	doc.program = None
@@ -319,7 +337,7 @@ def ensure_student_group_for_course_import(
 	return doc.name
 
 
-def get_unique_program_enrollment(student: str, academic_year: str) -> tuple[str | None, str | None, str | None]:
+def get_unique_program_enrollment(student: str, academic_year: str, *, strict=False) -> tuple[str | None, str | None, str | None]:
 	"""
 	Retorna (pe_name, pe_year, error).
 
@@ -331,9 +349,9 @@ def get_unique_program_enrollment(student: str, academic_year: str) -> tuple[str
 		return frappe.get_all(
 			"Program Enrollment",
 			filters=filters,
-			fields=["name", "academic_year"],
+			fields=["name", "academic_year", "program"],
 			order_by="modified desc",
-			limit_page_length=1,
+			limit_page_length=0 if strict else 1,
 		)
 
 	pes = _pick_latest({"student": student, "academic_year": academic_year, "docstatus": 1})
@@ -342,6 +360,8 @@ def get_unique_program_enrollment(student: str, academic_year: str) -> tuple[str
 
 	if not pes:
 		return None, None, _("Estudiante sin Program Enrollment activo")
+	if strict and len({pe.get("program") for pe in pes}) > 1:
+		return None, None, _("Hay varios programas posibles. Revisa la matrícula antes de asignar GROUP.")
 
 	pe = pes[0]
 	return pe.get("name"), pe.get("academic_year"), None
@@ -379,6 +399,7 @@ def process_enrollments(
 	default_enrollment_date: str | None = None,
 	progress_callback: Callable | None = None,
 	commit_each_row: bool = False,
+	preview: bool = False,
 ) -> dict[str, Any]:
 	"""
 	Procesa el archivo de matrículas.
@@ -455,7 +476,10 @@ def process_enrollments(
 	coerced_default = coerce_enrollment_date_str(default_enrollment_date)
 	default_date = coerced_default or nowdate()
 
-	groups: dict[tuple[str, str, str], list[tuple[int, str, str, str]]] = defaultdict(list)
+	groups = defaultdict(list)
+	labels = {}
+	assignments = defaultdict(set)
+	out["sections"] = []
 	block_reasons: dict[str, str | None] = {}
 	for i, row in enumerate(data_rows):
 		row_num = i + 2
@@ -522,7 +546,10 @@ def process_enrollments(
 			)
 			continue
 		enroll_date = coerce_enrollment_date_str(row.get("ENROLLMENT DATE")) or default_date
-		key = (course_frappe, year, term_label)
+		label = group_label(row.get("GROUP"))
+		key = (course_frappe, year, term_label, group_key(label))
+		labels.setdefault(key, label)
+		assignments[(student_name, course_frappe, term_name)].add(key[-1])
 		groups[key].append((row_num, student_name, student_raw, enroll_date))
 
 	ce_meta = frappe.get_meta("Course Enrollment")
@@ -543,38 +570,90 @@ def process_enrollments(
 		if progress_callback:
 			progress_callback(min(prog_i, prog_total), prog_total, msg)
 
-	for course_frappe, year, term_label in group_keys:
+	for key in group_keys:
+		course_frappe, year, term_label, section_key = key
 		term_name = f"{year} ({term_label})"
-		rows = groups[(course_frappe, year, term_label)]
+		group = labels[key]
+		rows = []
+		programs = {}
+		for item in groups[key]:
+			row_num, student_name, student_raw, _date = item
+			msg = None
+			if len(assignments[(student_name, course_frappe, term_name)]) > 1:
+				msg = _("El archivo asigna al estudiante a varias secciones de la misma asignatura y periodo.")
+			elif group and not has_custom_term:
+				msg = _("GROUP requiere el campo custom_academic_term en Course Enrollment.")
+			else:
+				pe_name, pe_year, msg = get_unique_program_enrollment(student_name, year, strict=bool(group))
+			if not msg:
+				filters = {"student": student_name, "course": course_frappe, "docstatus": 1}
+				if has_custom_term:
+					filters["custom_academic_term"] = term_name
+				else:
+					filters["program_enrollment"] = pe_name
+				prior = frappe.db.get_value("Course Enrollment", filters, ["name", "custom_moodle_group"], as_dict=True)
+				if prior and group_key(prior.custom_moodle_group) != section_key:
+					msg = _("Ya inscrito en otra sección. Revisa el traslado; no se movió al estudiante.")
+				elif prior:
+					total_dup += 1
+					_add_result(row=row_num, student_id=student_raw, student=student_name, course=course_frappe,
+						academic_term=term_name, status="Duplicado", detail=_("Ya inscrito en este periodo."))
+					continue
+			if msg:
+				out["errors"].append({"row": row_num, "message": msg})
+				_add_result(row=row_num, student_id=student_raw, student=student_name, course=course_frappe,
+					academic_term=term_name, status="ErrorValidacion", detail=msg)
+				continue
+			programs[student_name] = (pe_name, pe_year)
+			rows.append(item)
+		if not rows:
+			continue
 
 		student_names = [r[1] for r in rows]
 		try:
+			section = existing_section(course_frappe, term_name, group)
+			if section:
+				group = section.custom_moodle_group
+			course_doc = frappe.get_cached_doc("Course", course_frappe)
+			sg_name = section.name if section else build_import_student_group_name(course_doc, year, term_label, group)
+			if preview:
+				from edtools_core.moodle_integration import get_term_category_name
+				target = course_idnumber(get_term_category_name(term_name), course_doc.course_name or course_frappe, group)
+				out["sections"].append({
+					"course": course_frappe, "term": term_name, "group": group,
+					"students": len(set(student_names)), "idnumber": target,
+					"existing": bool(frappe.db.exists("Student Group", sg_name)),
+				})
+				continue
 			from edtools_core.course_enrollment_moodle import (
 				enroll_moodle_instructors_from_student_group,
 				prepare_moodle_course_for_enrollment_tool,
 			)
 
-			moodle_course_id = prepare_moodle_course_for_enrollment_tool(
-				year,
-				term_name,
-				course_frappe,
-				show_progress_msgs=False,
-			)
 			sg_name = ensure_student_group_for_course_import(
 				course_frappe,
 				year,
 				term_name,
 				term_label,
 				year,
-				student_names,
+				[] if group else student_names,
+				group=group,
+				section_name=sg_name,
 			)
-			created_or_updated_sg.add(sg_name)
+			moodle_course_id = prepare_moodle_course_for_enrollment_tool(
+				year,
+				term_name,
+				course_frappe,
+				show_progress_msgs=False,
+				group=group,
+			)
 			enroll_moodle_instructors_from_student_group(
 				sg_name,
 				moodle_course_id,
 				log_context="Course Enrollment Import",
 			)
 			_commit()
+			created_or_updated_sg.add(sg_name)
 		except Exception as e:
 			_rollback()
 			for row_num, __s, __raw, __d in rows:
@@ -605,21 +684,7 @@ def process_enrollments(
 		for row_num, student_name, enroll_date in unique_rows:
 			_bump(_("Inscribiendo: {0} — {1}").format(student_name, term_name))
 
-			pe_name, pe_year, pe_err = get_unique_program_enrollment(student_name, year)
-			if pe_err or not pe_name:
-				msg = pe_err or _("Error PE")
-				out["errors"].append({"row": row_num, "message": msg})
-				_add_result(
-					row=row_num,
-					student_id=student_name,
-					student=student_name,
-					course_input=course_frappe,
-					course=course_frappe,
-					academic_term=term_name,
-					status="ErrorPE",
-					detail=msg,
-				)
-				continue
+			pe_name, pe_year = programs[student_name]
 
 			filters: dict[str, Any] = {
 				"student": student_name,
@@ -653,6 +718,7 @@ def process_enrollments(
 					academic_year=year,
 					academic_term=term_name,
 					course=course_frappe,
+					moodle_course_id=moodle_course_id,
 				)
 			except Exception as moodle_err:
 				msg = _("Moodle: {0}").format(str(moodle_err)[:180])
@@ -689,6 +755,8 @@ def process_enrollments(
 					"course": course_frappe,
 					"program_enrollment": pe_name,
 					"enrollment_date": enroll_date,
+					"custom_student_group": sg_name,
+					"custom_moodle_group": group,
 				}
 				if has_custom_year:
 					ce_props["custom_academic_year"] = year
@@ -697,6 +765,12 @@ def process_enrollments(
 				enrollment = frappe.get_doc(ce_props)
 				enrollment.insert(ignore_permissions=True)
 				enrollment.submit()
+				if group:
+					# La pertenencia y la matrícula se confirman en la misma transacción.
+					ensure_student_group_for_course_import(
+						course_frappe, year, term_name, term_label, year, [student_name],
+						group=group, section_name=sg_name,
+					)
 				# insert + submit se guardan juntos: si el proceso muere antes, no queda
 				# una matrícula en borrador.
 				_commit()
@@ -704,6 +778,8 @@ def process_enrollments(
 				detail = enrollment.name
 				if pe_year and str(pe_year) != str(year):
 					detail = _("{0} (PE {1})").format(enrollment.name, pe_year)
+				if group:
+					detail += f" — {group}"
 				_add_result(
 					row=row_num,
 					student_id=student_name,

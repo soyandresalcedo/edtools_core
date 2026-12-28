@@ -37,3 +37,4 @@ edtools_core.patches.seed_edtools_autopay_email_templates
 edtools_core.patches.move_course_equivalence_student_to_table
 edtools_core.patches.add_graduation_fields
 edtools_core.patches.program_degree_level_cleanup
+edtools_core.patches.add_moodle_group

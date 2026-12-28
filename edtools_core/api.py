@@ -2336,6 +2336,9 @@ def enroll_students(docname):
     - Que el documento Course Enrollment se cree correctamente
     """
     doc = frappe.get_doc("Course Enrollment Tool", docname)
+    if doc.student_group and frappe.db.get_value("Student Group", doc.student_group, "custom_moodle_group"):
+        doc.check_permission("write")
+        return doc.enroll_students()
 
     # VALIDACIÓN 1: Verificar que el curso está definido
     frappe.msgprint(f"🔍 DEBUG - Validando curso: '{doc.course}'")
@@ -2480,7 +2483,18 @@ def get_students_for_group_with_enrollment(student_group):
     missing_enrollment = []
 
     for idx, s in enumerate(group_doc.students):
-        if int(getattr(s, "active", 1) or 1) == 0:
+        if not s.active:
+            continue
+        if group_doc.get("custom_moodle_group"):
+            from edtools_core.course_enrollment_import import get_unique_program_enrollment
+            pe, _, error = get_unique_program_enrollment(s.student, group_doc.academic_year, strict=True)
+            if error:
+                missing_enrollment.append(s.student)
+                continue
+            students.append({
+                "student": s.student, "student_full_name": s.student_name,
+                "program_enrollment": pe, "program": frappe.db.get_value("Program Enrollment", pe, "program"),
+            })
             continue
         # Buscar Program Enrollment del estudiante
         enrollments = frappe.get_all(
@@ -2894,6 +2908,7 @@ def unenrol_from_moodle(course_enrollment):
     )
     result = unenrol_student_from_moodle_course(
         student=doc.student,
+        group=doc.get("custom_moodle_group"),
         course=doc.course,
         academic_term=academic_term,
     )

@@ -17,6 +17,9 @@ frappe.ui.form.on("Course Enrollment Import", {
 
 	refresh: function (frm) {
 		frm.disable_save();
+		frm.set_df_property("excel_file", "description", __(
+			"ID, SEMESTER, COURSE. Opcionales: ENROLLMENT DATE y GROUP. Cada GROUP crea o reutiliza un aula independiente (ej. Mass Media, Marketing, 1). Vacío conserva el aula habitual."
+		));
 		frm.page.clear_user_actions();
 		frm.dashboard.clear_headline();
 
@@ -38,16 +41,40 @@ frappe.ui.form.on("Course Enrollment Import", {
 });
 
 function cei_add_actions(frm) {
-	frm.add_custom_button(__("Procesar importación"), function () {
+	frm.add_custom_button(__("Vista previa e importación"), async function () {
 		if (!frm.doc.excel_file) {
 			frappe.msgprint(__("Por favor adjunta un archivo Excel o CSV."), { indicator: "red" });
 			return;
 		}
+		const file = frm.doc.excel_file;
+		const { message: preview } = await frm.call({
+			method: "preview_groups", doc: frm.doc, freeze: true,
+			freeze_message: __("Validando grupos sin modificar Moodle..."),
+		});
+		if (!preview) return;
+		const esc = value => frappe.utils.escape_html(String(value));
+		const existing = preview.sections.filter(s => s.existing).length;
+		const summary = `
+			<p>${__("Vista previa local. Moodle aún no se ha consultado.")}</p>
+			<p>${__("Grupos nuevos: {0} · Existentes: {1} · Duplicados: {2} · Errores: {3}",
+				[preview.sections.length - existing, existing, preview.duplicates, preview.error_count])}</p>
+			<div style="max-height: 310px; overflow: auto">
+			${preview.sections.map(s => `<p>${esc(s.term)} · ${esc(s.course)}<br>
+				<b>${esc(s.group || __("Aula habitual"))}</b> · ${s.students} ${__("estudiantes")}
+				<br><small>${esc(s.idnumber)}</small></p>`).join("")}
+			${preview.errors.map(e => `<p class="text-danger">${esc(e.row || "")} ${esc(e.message)}</p>`).join("")}
+			</div>`;
+		if (!preview.sections.length) {
+			frappe.msgprint(summary);
+			return;
+		}
 		frappe.confirm(
-			__(
-				"Se validará el archivo y se crearán o actualizarán grupos de estudiantes, cursos en Moodle e inscripciones (Course Enrollment). El proceso corre en segundo plano. ¿Continuar?"
-			),
+			summary + __("Se procesarán las filas válidas y se enviarán matrículas a Moodle. ¿Continuar?"),
 			function () {
+				if (file !== frm.doc.excel_file) {
+					frappe.msgprint(__("El archivo cambió. Vuelve a revisar la vista previa."));
+					return;
+				}
 				frm.call({
 					method: "process_import",
 					doc: frm.doc,

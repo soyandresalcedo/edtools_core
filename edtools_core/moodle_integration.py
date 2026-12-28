@@ -15,6 +15,7 @@ from typing import Any, Dict, List
 
 import frappe
 import requests
+from edtools_core.course_sections import GROUP_MARKER, course_idnumber as enrollment_idnumber
 
 
 def _get_moodle_config() -> tuple[str, str]:
@@ -277,6 +278,8 @@ def _find_course_in_category_case_insensitive(
         return None
 
     def _match(c: Dict[str, Any]) -> bool:
+        if GROUP_MARKER in (c.get("idnumber") or "").upper():
+            return False
         c_idnum = (c.get("idnumber") or "").strip().lower()
         c_short = (c.get("shortname") or "").strip().lower()
         if idnum_norm and (c_idnum == idnum_norm or c_short == idnum_norm):
@@ -335,6 +338,8 @@ def _find_course_in_year_categories(
     short_no_spaces = short_norm.replace(" ", "")
 
     def _match(c: Dict[str, Any]) -> bool:
+        if GROUP_MARKER in (c.get("idnumber") or "").upper():
+            return False
         c_idnum = (c.get("idnumber") or "").strip().lower()
         c_short = (c.get("shortname") or "").strip().lower()
         c_short_no_spaces = c_short.replace(" ", "")
@@ -380,6 +385,8 @@ def _find_course_by_shortname_contains(course_shortcode: str, course_idnumber: s
                 if not cid or cid in seen_course_ids:
                     continue
                 seen_course_ids.add(cid)
+                if GROUP_MARKER in (c.get("idnumber") or "").upper():
+                    continue
                 c_short = (c.get("shortname") or "").lower().replace(" ", "")
                 c_idnum = (c.get("idnumber") or "").strip().lower()
                 if short_norm in c_short or (idnum_norm and idnum_norm in c_short):
@@ -448,8 +455,11 @@ def ensure_course(
     if not course_idnumber or not course_idnumber.strip():
         frappe.throw("course_idnumber vacío (se usa para validar en Moodle)")
 
+    grouped = GROUP_MARKER in course_idnumber
     courses = get_courses_by_field(field="idnumber", value=course_idnumber)
     if courses:
+        if grouped and (len(courses) != 1 or courses[0].get("idnumber") != course_idnumber):
+            frappe.throw("Moodle devolvió una sección ambigua. Revisa el ID number.")
         # Si existe, asegurar que esté en la categoría correcta.
         c = courses[0]
         try:
@@ -465,30 +475,11 @@ def ensure_course(
 
         return int(c.get("id"))
 
-    # No encontrado por idnumber: buscar por shortname con el formato idnumber (YYYYMM::course_name).
-    # En Moodle a veces el Course short name usa este formato en vez del Course ID number.
-    courses_by_shortname_idnumber = get_courses_by_field(field="shortname", value=course_idnumber.strip())
-    if courses_by_shortname_idnumber:
-        c = courses_by_shortname_idnumber[0]
-        return int(c.get("id"))
-
-    # Buscar por shortname con el formato fullname (202602,ACG 200, 1, ...).
-    # Evita "El nombre corto (X) ya ha sido utilizado" cuando el curso fue creado con otro idnumber.
-    if course_shortname and course_shortname.strip():
-        courses_by_shortname = get_courses_by_field(field="shortname", value=course_shortname.strip())
-        if courses_by_shortname:
-            c = courses_by_shortname[0]
-            return int(c.get("id"))
-
-    # Fallback: buscar en la categoría y hacer match case-insensitive por idnumber/shortname.
-    # Moodle puede tener diferencias de mayúsculas o el curso estar en otra categoría hermana.
-    course_id = _find_course_in_category_case_insensitive(
-        category_id=category_id,
-        course_idnumber=course_idnumber,
-        course_shortname=course_shortname,
-    )
-    if course_id is not None:
-        return course_id
+    # Una sección nunca debe heredar un aula por coincidencia parcial.
+    if not grouped:
+        found = _legacy_course(category_id, course_idnumber, course_shortname)
+        if found is not None:
+            return found
 
     # Crear
     resp = _moodle_post(
@@ -516,6 +507,8 @@ def ensure_course(
 
     if isinstance(resp, dict) and resp.get("exception"):
         msg = resp.get("message") or ""
+        if grouped:
+            frappe.throw(f"Moodle no pudo crear la sección: {msg or resp.get('errorcode')}")
 
         # Idempotencia: si Moodle respondió "Duplicate idnumber" reconsultamos.
         if "Duplicate idnumber" in msg:
@@ -524,25 +517,44 @@ def ensure_course(
                 return int(courses[0].get("id"))
             frappe.throw("Moodle reportó Duplicate idnumber pero no se pudo ubicar el curso")
 
-        # Si el shortname ya existe, reutilizar ese curso en lugar de fallar.
         if "shortname" in msg.lower() and "ya ha sido utilizado" in msg:
-            # Buscar por shortname formato idnumber (YYYYMM::course_name)
-            courses_found = get_courses_by_field(field="shortname", value=course_idnumber.strip())
-            if not courses_found and course_shortname and course_shortname.strip():
-                # Buscar por shortname formato fullname
-                courses_found = get_courses_by_field(field="shortname", value=course_shortname.strip())
-            if courses_found:
-                return int(courses_found[0].get("id"))
+            found = _legacy_course(category_id, course_idnumber, course_shortname)
+            if found is not None:
+                return found
 
         frappe.log_error(message=str(resp), title="Moodle create_courses error")
         frappe.throw(f"Moodle error (create_courses): {msg or resp.get('errorcode')}")
 
-    # Moodle retorna lista de cursos creados
     if isinstance(resp, list) and resp and isinstance(resp[0], dict) and resp[0].get("id"):
         return int(resp[0]["id"])
 
     frappe.log_error(message=str(resp), title="Moodle create_courses unexpected response")
     frappe.throw("Respuesta inesperada de Moodle en core_course_create_courses")
+
+
+def _legacy_course(category_id, course_idnumber, course_shortname):
+    # No encontrado por idnumber: buscar por shortname con el formato idnumber (YYYYMM::course_name).
+    # En Moodle a veces el Course short name usa este formato en vez del Course ID number.
+    courses_by_shortname_idnumber = get_courses_by_field(field="shortname", value=course_idnumber.strip())
+    if courses_by_shortname_idnumber and GROUP_MARKER not in (courses_by_shortname_idnumber[0].get("idnumber") or "").upper():
+        c = courses_by_shortname_idnumber[0]
+        return int(c.get("id"))
+
+    # Buscar por shortname con el formato fullname (202602,ACG 200, 1, ...).
+    # Evita "El nombre corto (X) ya ha sido utilizado" cuando el curso fue creado con otro idnumber.
+    if course_shortname and course_shortname.strip():
+        courses_by_shortname = get_courses_by_field(field="shortname", value=course_shortname.strip())
+        if courses_by_shortname and GROUP_MARKER not in (courses_by_shortname[0].get("idnumber") or "").upper():
+            c = courses_by_shortname[0]
+            return int(c.get("id"))
+
+    # Fallback: buscar en la categoría y hacer match case-insensitive por idnumber/shortname.
+    # Moodle puede tener diferencias de mayúsculas o el curso estar en otra categoría hermana.
+    return _find_course_in_category_case_insensitive(
+        category_id=category_id,
+        course_idnumber=course_idnumber,
+        course_shortname=course_shortname,
+    )
 
 
 # ------------------------------------------------------------
@@ -722,6 +734,7 @@ def find_moodle_course_for_enrollment(
     *,
     course_name: str,
     academic_term: str | None = None,
+    group: str = "",
 ) -> int | None:
     """Busca un curso en Moodle usando múltiples estrategias.
 
@@ -749,6 +762,14 @@ def find_moodle_course_for_enrollment(
             term_code = get_term_category_name(academic_term)
         except Exception:
             pass
+
+    if term_code:
+        target = enrollment_idnumber(term_code, course_doc.course_name or course_name, group)
+        matches = get_courses_by_field(field="idnumber", value=target)
+        if len(matches) == 1 and matches[0].get("idnumber") == target:
+            return int(matches[0]["id"])
+    if group:
+        return None
 
     # 1. Buscar por idnumber = YYYYMM::course_shortcode (formato Monitor de César)
     if term_code and course_shortcode:

@@ -30,6 +30,24 @@ EVENT_DONE = "course_enrollment_import_done"
 
 class CourseEnrollmentImport(Document):
 	@frappe.whitelist()
+	def preview_groups(self):
+		"""Simulación local: no escribe datos ni llama a Moodle."""
+		self.check_permission("write")
+		url = self.get("excel_file")
+		if not url or not url.startswith(("/files/", "/private/files/")):
+			frappe.throw(_("Adjunta un archivo Excel o CSV."))
+		file_doc = frappe.get_doc("File", frappe.db.get_value("File", {"file_url": url}, "name"))
+		file_doc.check_permission("read")
+		result = process_enrollments(url, preview=True)
+		errors = result["validation_errors"] or result["errors"]
+		return {
+			"sections": result.get("sections", []),
+			"errors": errors[:15],
+			"error_count": len(errors),
+			"duplicates": result["summary"]["duplicates"],
+		}
+
+	@frappe.whitelist()
 	def clear_import_results(self):
 		"""Limpia únicamente los campos de resultados de importación."""
 		if _import_running():

@@ -160,6 +160,9 @@ override_doctype_class = {
 # Hook on document methods and events
 
 doc_events = {
+	"Student Group": {
+		"validate": "edtools_core.course_sections.validate_section",
+	},
 	"Program Enrollment": {
 		"validate": "edtools_core.validations.enrollment.validate_student_status",
 		"on_submit": "edtools_core.notifications.dispatch.on_submit_notification",
