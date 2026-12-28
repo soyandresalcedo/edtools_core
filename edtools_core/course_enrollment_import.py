@@ -19,6 +19,7 @@ from edtools_core.course_sections import course_idnumber, existing_section, grou
 from edtools_core.grade_import import (
 	SEMESTER_SUFFIX_TO_TERM,
 	_find_column_index,
+	_normalize_header,
 	_resolve_course,
 	_resolve_file_path,
 	get_student_name_by_id,
@@ -68,6 +69,17 @@ def coerce_enrollment_date_str(val) -> str | None:
 		return None
 
 
+def _column_indexes(headers):
+	indexes = {}
+	if sum(_normalize_header(h) == "GROUP" for h in headers) > 1:
+		raise ValueError("El archivo contiene dos columnas GROUP. Conserva una sola.")
+	for name in REQUIRED_COLUMNS + OPTIONAL_COLUMNS:
+		idx = _find_column_index(headers, name)
+		if idx is not None:
+			indexes[name] = idx
+	return indexes
+
+
 def _parse_import_csv(file_path: str) -> tuple[dict[str, int], list[dict[str, Any]]]:
 	with open(file_path, "r", encoding="utf-8-sig", newline="") as f:
 		reader = csv.reader(f)
@@ -75,11 +87,7 @@ def _parse_import_csv(file_path: str) -> tuple[dict[str, int], list[dict[str, An
 	if not rows_list:
 		return {}, []
 	header_row = [str(c).strip() for c in rows_list[0]]
-	col_index: dict[str, int] = {}
-	for col_name in REQUIRED_COLUMNS + OPTIONAL_COLUMNS:
-		idx = _find_column_index(header_row, col_name)
-		if idx is not None:
-			col_index[col_name] = idx
+	col_index = _column_indexes(header_row)
 	data_rows: list[dict[str, Any]] = []
 	for r in rows_list[1:]:
 		row_dict: dict[str, Any] = {}
@@ -104,11 +112,7 @@ def _parse_import_xlsx(file_path: str) -> tuple[dict[str, int], list[dict[str, A
 	if not rows_list:
 		return {}, []
 	header_row = [str(c).strip() for c in rows_list[0]]
-	col_index: dict[str, int] = {}
-	for col_name in REQUIRED_COLUMNS + OPTIONAL_COLUMNS:
-		idx = _find_column_index(header_row, col_name)
-		if idx is not None:
-			col_index[col_name] = idx
+	col_index = _column_indexes(header_row)
 	data_rows: list[dict[str, Any]] = []
 	for r in rows_list[1:]:
 		row_dict: dict[str, Any] = {}
@@ -151,7 +155,10 @@ def validate_import_format(file_path: str) -> tuple[bool, list[dict[str, Any]]]:
 		errors.append({"row": None, "message": _("El archivo debe ser Excel (.xlsx) o CSV.")})
 		return False, errors
 
-	col_index, data_rows = parse_import_file(file_path)
+	try:
+		col_index, data_rows = parse_import_file(file_path)
+	except ValueError as exc:
+		return False, [{"row": None, "message": str(exc)}]
 	missing = [c for c in REQUIRED_COLUMNS if c not in col_index]
 	if missing:
 		errors.append(
@@ -586,13 +593,16 @@ def process_enrollments(
 			else:
 				pe_name, pe_year, msg = get_unique_program_enrollment(student_name, year, strict=bool(group))
 			if not msg:
-				filters = {"student": student_name, "course": course_frappe, "docstatus": 1}
+				# El override validate_duplication también bloquea borradores y cancelados.
+				filters = {"student": student_name, "course": course_frappe}
 				if has_custom_term:
 					filters["custom_academic_term"] = term_name
 				else:
 					filters["program_enrollment"] = pe_name
-				prior = frappe.db.get_value("Course Enrollment", filters, ["name", "custom_moodle_group"], as_dict=True)
-				if prior and group_key(prior.custom_moodle_group) != section_key:
+				prior = frappe.db.get_value("Course Enrollment", filters, ["docstatus", "custom_moodle_group"], as_dict=True)
+				if prior and prior.docstatus != 1:
+					msg = _("Existe una matrícula en borrador o cancelada. Revísala antes de volver a importar.")
+				elif prior and group_key(prior.custom_moodle_group) != section_key:
 					msg = _("Ya inscrito en otra sección. Revisa el traslado; no se movió al estudiante.")
 				elif prior:
 					total_dup += 1
@@ -689,7 +699,6 @@ def process_enrollments(
 			filters: dict[str, Any] = {
 				"student": student_name,
 				"course": course_frappe,
-				"docstatus": 1,
 			}
 			if has_custom_term and term_name:
 				filters["custom_academic_term"] = term_name

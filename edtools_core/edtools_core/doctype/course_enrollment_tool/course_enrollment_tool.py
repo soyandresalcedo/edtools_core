@@ -117,8 +117,9 @@ class CourseEnrollmentTool(Document):
 					frappe.throw(error or "La matrícula de programa no corresponde al estudiante.")
 				previous = frappe.db.get_value("Course Enrollment", {
 					"student": row.student, "course": self.course, "custom_academic_term": self.academic_term,
-					"docstatus": 1,
-				}, ["name", "custom_student_group"], as_dict=True)
+				}, ["docstatus", "custom_student_group"], as_dict=True)
+				if previous and previous.docstatus != 1:
+					frappe.throw("Hay una matrícula en borrador o cancelada. Revísala antes de inscribir.")
 				if previous and previous.custom_student_group != self.student_group:
 					frappe.throw("Hay un estudiante inscrito en otra sección. Revisa el traslado antes de continuar.")
 		try:
@@ -200,7 +201,6 @@ class CourseEnrollmentTool(Document):
 				filters = {
 					"student": row.student,
 					"course": self.course,
-					"docstatus": 1,
 				}
 				ce_meta = frappe.get_meta("Course Enrollment")
 				if self.academic_term and ce_meta.has_field("custom_academic_term"):

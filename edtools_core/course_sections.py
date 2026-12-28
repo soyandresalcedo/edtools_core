@@ -57,8 +57,8 @@ def validate_section(doc, method=None):
 		frappe.throw("La sección Moodle guardada no se puede reasignar a otra aula.")
 	if not label:
 		return
-	if doc.group_based_on != "Course" or not doc.course or not doc.academic_term:
-		frappe.throw("Para usar GROUP selecciona Course, asignatura y periodo académico.")
+	if doc.group_based_on != "Course" or not doc.course or not doc.academic_term or not doc.academic_year:
+		frappe.throw("Para usar GROUP selecciona Course, asignatura, año y periodo académico.")
 	if previous and not previous.get("custom_moodle_group"):
 		frappe.throw("Crea un nuevo Student Group para la sección. El grupo original conserva su aula.")
 	match = existing_section(doc.course, doc.academic_term, label)

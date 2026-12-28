@@ -41,7 +41,7 @@ def app(monkeypatch):
 
 		def get_doc(kind, name=None):
 			if isinstance(kind, dict):
-				doc = Row(kind, name="CE", insert=MagicMock())
+				doc = Row(kind, name="CE", docstatus=1, insert=MagicMock())
 				doc.submit = lambda: enrollments.update({doc.student: doc})
 				return doc
 			if kind == "Student Group":
@@ -143,6 +143,16 @@ def test_ambiguous_program(app, tmp_path):
 	path = tmp_path / "two.csv"
 	path.write_text("ID,SEMESTER,COURSE,GROUP\n1,202701,ACG250,Marketing")
 	assert app.run(str(path))["errors"]
+	assert not app.rooms and not app.groups
+
+
+def test_draft_and_ambiguous_headers(app, tmp_path):
+	path = tmp_path / "draft.csv"
+	path.write_text("ID,SEMESTER,COURSE,GROUP,Group\n1,202701,ACG250,A,B")
+	assert app.run(str(path))["validation_errors"]
+	path.write_text("ID,SEMESTER,COURSE,GROUP\n1,202701,ACG250,A")
+	app.ce["1"] = Row(docstatus=0)
+	assert "borrador" in app.run(str(path))["errors"][0]["message"]
 	assert not app.rooms and not app.groups
 
 
